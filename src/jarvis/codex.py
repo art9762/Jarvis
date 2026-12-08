@@ -115,6 +115,9 @@ def signal_group(process: asyncio.subprocess.Process, sig: signal.Signals) -> No
         os.killpg(process.pid, sig)
     except ProcessLookupError:
         pass
+    except PermissionError:
+        if process.returncode is None:
+            raise
 
 
 async def drain_output(stream: asyncio.StreamReader) -> None:
@@ -131,7 +134,7 @@ async def stop_process(child: ChildProcess) -> None:
             try:
                 await asyncio.wait_for(process.wait(), timeout=1)
             except TimeoutError:
-                process.stdin.transport.abort()
+                pass
             else:
                 return
         signal_group(process, signal.SIGTERM)

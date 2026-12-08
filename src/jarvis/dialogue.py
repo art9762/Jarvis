@@ -25,7 +25,9 @@ logger = logging.getLogger(__name__)
 
 _WAKE_PREFIX = re.compile(r"^(?:джарвис|jarvis)(?:[,.!?:]\s*|\s+|$)", re.IGNORECASE)
 _TASK_ID = r"[0-9a-f-]{6,36}"
-_STATUS = re.compile(rf"^(?:покажи )?статус(?: задач[аи]?)?(?: (?P<id>{_TASK_ID}))?$")
+_STATUS = re.compile(
+    rf"^(?:(?:покажи|проверь|скажи|узнай) )?статус(?: задач[аи]?)?(?: (?P<id>{_TASK_ID}))?$"
+)
 _CANCEL = re.compile(rf"^(?:отмени|останови) (?:(?:фоновую )?задачу(?: |$))?(?P<id>{_TASK_ID})?$")
 _PROPOSE = re.compile(
     r"^(?:создай|поставь|запусти) задачу(?:\s+([^:\n]+?))?\s*:\s*(.+)$",

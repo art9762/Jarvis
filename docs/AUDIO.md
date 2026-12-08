@@ -80,7 +80,7 @@ JH AA1 R V AH0 S @Джарвис
 
 ```sh
 KWS=/absolute/path/to/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20
-uv run --locked --with 'sherpa-onnx==2.0.3' --with numpy python -m jarvis.voice_terminal \
+uv run --locked --extra voice jarvis-voice \
   --project demo --tokens "$KWS/tokens.txt" \
   --encoder "$KWS/encoder-epoch-13-avg-2-chunk-8-left-64.int8.onnx" \
   --decoder "$KWS/decoder-epoch-13-avg-2-chunk-8-left-64.onnx" \

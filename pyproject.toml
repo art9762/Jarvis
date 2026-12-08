@@ -14,6 +14,14 @@ dependencies = [
 [project.scripts]
 jarvis = "jarvis.cli:main"
 jarvis-service = "jarvis.deployment:main"
+jarvis-client = "jarvis.client:main"
+jarvis-voice = "jarvis.voice_terminal:main"
+
+[project.optional-dependencies]
+voice = [
+    "numpy>=2,<3",
+    "sherpa-onnx>=2,<3",
+]
 
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.11,<1"]

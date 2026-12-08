@@ -9,7 +9,7 @@ Raspberry Pi будет вести разговор и хранить задач
 [План разработки](docs/ROADMAP.md) · [API управления](docs/ROADMAP.md#api-управления-v1) · [Правила версий](docs/VERSIONING.md) · [Инструкции для агентов](AGENTS.md)
 
 > [!NOTE]
-> В разработке `v0.1.0-alpha.1`. Текстовый сценарий можно запустить на Mac по [инструкции](docs/TEXT_TASKS.md).
+> Первая альфа выполняет [текстовые задачи на Mac](docs/TEXT_TASKS.md). В разработке `v0.1.0-alpha.2` с [диалогом](docs/DIALOGUE.md) и [голосом](docs/AUDIO.md).
 
 ## Как это устроено
 

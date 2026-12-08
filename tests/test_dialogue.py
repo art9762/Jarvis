@@ -165,7 +165,7 @@ def test_turn_access_and_idempotency(setup):
 
 
 def test_audio_format_validation_and_durable_reply(setup):
-    speech = FakeSpeech("Jarvis, статус задач")
+    speech = FakeSpeech("Проверь статус Задачи.")
     service = wire_dialogue(setup, speech=speech)
 
     async def scenario():
@@ -187,7 +187,7 @@ def test_audio_format_validation_and_durable_reply(setup):
             assert await service.process_next()
             state = await turn_state(client, turn_id)
             assert state["status"] == "completed"
-            assert state["audio_available"] and state["text"] == "Jarvis, статус задач"
+            assert state["audio_available"] and state["text"] == "Проверь статус Задачи."
             output = await client.get(f"{BASE}/turns/{turn_id}/audio", headers=OWNER)
             assert output.status_code == 200
             assert output.headers["content-type"] == "audio/wav"
