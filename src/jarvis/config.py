@@ -44,11 +44,17 @@ class WorkerConfig(Settings):
         return self
 
 
+class TelegramConfig(Settings):
+    token_env: str = Field(min_length=1)
+    chat_id: int = Field(strict=True, ge=1, le=0xFF_FFFF_FFFF)
+
+
 class Config(Settings):
     database: Path
     devices: dict[str, DeviceConfig]
     workers: dict[str, WorkerConfig]
     heartbeat_ttl: float = Field(default=10, gt=0, allow_inf_nan=False)
+    telegram: TelegramConfig | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Config":
