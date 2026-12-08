@@ -27,6 +27,10 @@ from .dialogue_api import dialogue_router
 from .dialogue_codex import CodexDialogue
 from .dialogue_models import Speech
 from .dialogue_store import SQLiteDialogueStore
+from .meeting import MeetingService
+from .meeting_api import meeting_router
+from .meeting_speaker import SherpaSpeakerEmbedder
+from .meeting_store import SQLiteMeetingStore
 from .panel import panel_router
 from .storage import SQLiteStore
 from .telegram import TelegramNotifier
@@ -123,6 +127,23 @@ def create_app(config: Config) -> FastAPI:
         timeout_seconds=max(timeouts),
     )
 
+    meeting_settings = config.meetings
+    speaker = (
+        SherpaSpeakerEmbedder(meeting_settings.speaker_model, meeting_settings.speaker_threads)
+        if meeting_settings.speaker_model is not None
+        else None
+    )
+    meetings = MeetingService(
+        queue=queue,
+        store=SQLiteMeetingStore(config.database),
+        projects_for=projects_for,
+        speech=speech,
+        embedder=speaker,
+        planner=backend,
+        min_similarity=meeting_settings.min_similarity,
+        min_margin=meeting_settings.min_margin,
+        inference_timeout=max(timeouts),
+    )
     telegram = config.telegram
     bot_token = read_token(telegram.token_env) if telegram is not None else None
 
@@ -163,6 +184,7 @@ def create_app(config: Config) -> FastAPI:
     device_identity = authenticate(devices)
     worker_identity = authenticate(workers)
     app.include_router(dialogue_router(dialogue, device_identity))
+    app.include_router(meeting_router(meetings, device_identity))
     app.include_router(panel_router())
 
     @app.exception_handler(NotFound)

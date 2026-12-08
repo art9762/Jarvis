@@ -6,7 +6,7 @@ import ssl
 import sys
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -15,6 +15,8 @@ from .speech_wav import MAX_INPUT_SECONDS, MAX_OUTPUT_SECONDS, max_wav_bytes, va
 
 DEFAULT_URL = "http://127.0.0.1:8765"
 TERMINAL_TURN_STATES = {"completed", "failed"}
+# A meeting request transcribes and matches the voice before committing the turn.
+MEETING_AUDIO_TIMEOUT = httpx.Timeout(135, connect=10, write=20, pool=10)
 Record = dict[str, Any]
 
 
@@ -44,12 +46,15 @@ def coordinator_url(value: str) -> httpx.URL:
     return url
 
 
-def record_path(collection: str, record_id: str) -> str:
+def canonical_id(record_id: str) -> str:
     try:
-        identifier = UUID(record_id)
+        return str(UUID(record_id))
     except (TypeError, ValueError, AttributeError):
         raise ClientError("Coordinator record IDs must be UUIDs") from None
-    return f"/api/v1/{collection}/{identifier}"
+
+
+def record_path(collection: str, record_id: str) -> str:
+    return f"/api/v1/{collection}/{canonical_id(record_id)}"
 
 
 def retry_header(key: str | None) -> dict[str, str]:
@@ -142,6 +147,64 @@ class JarvisClient:
             headers={**retry_header(key), "Content-Type": "audio/wav"},
         )
 
+    async def create_meeting(self, participants: list[str]) -> Record:
+        return await self._record("POST", "/api/v1/meetings", json={"participants": participants})
+
+    async def get_meeting(self, meeting_id: str) -> Record:
+        return await self._record("GET", record_path("meetings", meeting_id))
+
+    async def list_meeting_turns(self, meeting_id: str, limit: int = 120) -> list[Record]:
+        payload = await self._json(
+            "GET", f"{record_path('meetings', meeting_id)}/turns", params={"limit": limit}
+        )
+        if not isinstance(payload, list):
+            raise ClientError("Coordinator did not return the meeting turn list")
+        return payload
+
+    async def send_meeting_wav(
+        self,
+        meeting_id: str,
+        wav: bytes,
+        *,
+        key: str | None = None,
+        participant_id: str | None = None,
+    ) -> Record:
+        headers = {"Idempotency-Key": key if key is not None else str(uuid4())}
+        if participant_id is not None:
+            headers["X-Participant-Id"] = canonical_id(participant_id)
+        return await self._meeting_audio(
+            f"{record_path('meetings', meeting_id)}/turns", wav, headers=headers
+        )
+
+    async def enroll_meeting_speaker(
+        self, meeting_id: str, participant_id: str, wav: bytes
+    ) -> Record:
+        parent = record_path("meetings", meeting_id)
+        participant = f"{parent}/participants/{canonical_id(participant_id)}"
+        return await self._meeting_audio(f"{participant}/samples", wav)
+
+    async def assign_meeting_speaker(
+        self, meeting_id: str, turn_id: str, participant_id: str
+    ) -> Record:
+        path = f"{record_path('meetings', meeting_id)}/turns/{canonical_id(turn_id)}/assign"
+        return await self._record(
+            "POST", path, json={"participant_id": canonical_id(participant_id)}
+        )
+
+    async def _meeting_audio(
+        self, path: str, wav: bytes, *, headers: dict[str, str] | None = None
+    ) -> Record:
+        validate_wav(wav)
+        headers = {**(headers or {}), "Content-Type": "audio/wav"}
+        try:
+            return await self._record(
+                "POST", path, content=wav, headers=headers, timeout=MEETING_AUDIO_TIMEOUT
+            )
+        except ClientConnectionError:
+            return await self._record(
+                "POST", path, content=wav, headers=headers, timeout=MEETING_AUDIO_TIMEOUT
+            )
+
     async def get_turn(self, turn_id: str) -> Record:
         return await self._record("GET", record_path("turns", turn_id))
 
@@ -226,6 +289,25 @@ def parser() -> argparse.ArgumentParser:
     download = commands.add_parser("turn-audio")
     download.add_argument("id")
     download.add_argument("output", type=Path)
+
+    commands.add_parser("meeting-create").add_argument("participants", nargs="+")
+    commands.add_parser("meeting-open").add_argument("meeting_id")
+    turns = commands.add_parser("meeting-turns")
+    turns.add_argument("meeting_id")
+    turns.add_argument("--limit", type=int, default=120)
+    voice = commands.add_parser("meeting-wav")
+    voice.add_argument("meeting_id")
+    voice.add_argument("file", type=Path)
+    voice.add_argument("--key")
+    voice.add_argument("--speaker")
+    assign = commands.add_parser("meeting-assign")
+    assign.add_argument("meeting_id")
+    assign.add_argument("turn_id")
+    assign.add_argument("participant_id")
+    enroll = commands.add_parser("meeting-enroll")
+    enroll.add_argument("meeting_id")
+    enroll.add_argument("participant_id")
+    enroll.add_argument("file", type=Path)
     return args
 
 
@@ -255,6 +337,24 @@ async def execute(client: JarvisClient, args: argparse.Namespace) -> Record | li
             return await client.get_turn(args.id)
         case "turn-audio":
             args.output.write_bytes(await client.get_audio(args.id))
+        case "meeting-create":
+            return await client.create_meeting(args.participants)
+        case "meeting-open":
+            return await client.get_meeting(args.meeting_id)
+        case "meeting-turns":
+            return await client.list_meeting_turns(args.meeting_id, args.limit)
+        case "meeting-wav":
+            return await client.send_meeting_wav(
+                args.meeting_id, read_wav(args.file), key=args.key, participant_id=args.speaker
+            )
+        case "meeting-assign":
+            return await client.assign_meeting_speaker(
+                args.meeting_id, args.turn_id, args.participant_id
+            )
+        case "meeting-enroll":
+            return await client.enroll_meeting_speaker(
+                args.meeting_id, args.participant_id, read_wav(args.file)
+            )
     return None
 
 

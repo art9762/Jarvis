@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from typing import Protocol
 from uuid import uuid4
 
-from .client import ClientConnectionError, ClientError, JarvisClient, client_options
+from .client import ClientConnectionError, ClientError, JarvisClient, Record, client_options
 from .codex import ChildProcess, drain_output, signal_group, start_process
 from .config import read_token
 from .speech_wav import (
@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 FRAME_MS = 20
 FRAME_BYTES = SAMPLE_RATE * FRAME_MS // 1000 * SAMPLE_WIDTH
 MIN_SPEECH_FRAMES = 3
+MEETING_PENDING_UTTERANCES = 3
 
 
 class WakeDetector(Protocol):
@@ -160,6 +161,8 @@ class CommandPlayback:
 
 
 def is_speech(frame: bytes, threshold: int) -> bool:
+    if len(frame) != FRAME_BYTES:
+        raise ValueError("Expected 20 ms frames of 16 kHz mono signed PCM")
     values = array("h", frame)
     if sys.byteorder != "little":
         values.byteswap()
@@ -241,8 +244,6 @@ class VoiceTerminal:
         speech_during_playback = 0
         try:
             async for frame in frames:
-                if len(frame) != FRAME_BYTES:
-                    raise ValueError("Expected 20 ms frames of 16 kHz mono signed PCM")
                 if stopping is not None and stopping.done():
                     await asyncio.gather(stopping, return_exceptions=True)
                     stopping = None
@@ -304,6 +305,101 @@ class VoiceTerminal:
             await asyncio.gather(*pending, return_exceptions=True)
 
 
+async def meeting_utterances(
+    frames: AsyncIterable[bytes],
+    trigger: asyncio.Event,
+    settings: VoiceSettings,
+    *,
+    manual: bool,
+) -> AsyncIterator[bytes]:
+    pre_roll: deque[bytes] = deque(maxlen=settings.preroll_ms // FRAME_MS)
+    utterance: Utterance | None = None
+    voiced_streak = 0
+    async for frame in frames:
+        voiced = is_speech(frame, settings.speech_rms)
+        pre_roll.append(frame)
+        pressed = trigger.is_set()
+        if pressed:
+            trigger.clear()
+        if utterance is None:
+            voiced_streak = voiced_streak + 1 if voiced else 0
+            if pressed or (not manual and voiced_streak >= MIN_SPEECH_FRAMES):
+                utterance = Utterance(
+                    list(pre_roll), speech_frames=min(voiced_streak, MIN_SPEECH_FRAMES)
+                )
+            continue
+        utterance.append(frame, voiced)
+        if utterance.finished(settings):
+            if (wav := utterance.wav()) is not None:
+                yield wav
+            utterance = None
+            pre_roll.clear()
+            voiced_streak = 0
+    if utterance is not None and (wav := utterance.wav()) is not None:
+        yield wav
+
+
+async def run_meeting_capture(
+    frames: AsyncIterable[bytes],
+    trigger: asyncio.Event,
+    settings: VoiceSettings,
+    submit: Callable[[bytes], Awaitable[None]],
+    *,
+    manual: bool,
+) -> None:
+    pending: asyncio.Queue[bytes | None] = asyncio.Queue(MEETING_PENDING_UTTERANCES)
+
+    async def deliver() -> None:
+        while (audio := await pending.get()) is not None:
+            try:
+                await submit(audio)
+            except (ClientError, ValueError) as error:
+                logger.warning("Meeting turn failed: %s", error)
+
+    async with asyncio.TaskGroup() as group:
+        group.create_task(deliver())
+        async for wav in meeting_utterances(frames, trigger, settings, manual=manual):
+            try:
+                pending.put_nowait(wav)
+            except asyncio.QueueFull:
+                logger.warning("Meeting upload queue is full; repeat the last utterance")
+        await pending.put(None)
+
+
+def describe_meeting_turn(
+    result: Record,
+    people: dict[str, str],
+    *,
+    show_text: bool,
+) -> str:
+    turn_id = result["id"]
+    participant = result.get("participant_id")
+    name = people.get(participant) if isinstance(participant, str) else None
+    if name is None:
+        choices = ", ".join(f"{label} ({identifier})" for identifier, label in people.items())
+        line = f"Уточните, кто говорил. Реплика {turn_id}. Участники {choices}."
+    else:
+        line = f"{name} · {turn_id}"
+    if show_text and (text := result.get("text")):
+        return f"{line}\n{text}"
+    return line
+
+
+async def run_meeting(
+    client: JarvisClient, args: argparse.Namespace, settings: VoiceSettings, trigger: asyncio.Event
+) -> None:
+    meeting = await client.get_meeting(args.meeting_id)
+    people = {participant["id"]: participant["name"] for participant in meeting["participants"]}
+    print(f"Запись встречи {meeting['id']}", flush=True)
+
+    async def submit(wav: bytes) -> None:
+        turn = await client.send_meeting_wav(meeting["id"], wav)
+        print(describe_meeting_turn(turn, people, show_text=args.show_replies), flush=True)
+
+    async with aclosing(capture_frames(args.capture)) as frames:
+        await run_meeting_capture(frames, trigger, settings, submit, manual=args.manual)
+
+
 def command_value(value: str) -> tuple[str, ...]:
     try:
         command = tuple(shlex.split(value))
@@ -318,7 +414,9 @@ def parser() -> argparse.ArgumentParser:
     args = argparse.ArgumentParser(prog="jarvis-voice")
     client_options(args)
     args.add_argument("--project")
-    args.add_argument("--session-id")
+    mode = args.add_mutually_exclusive_group()
+    mode.add_argument("--session-id")
+    mode.add_argument("--meeting-id", help="Capture separated utterances for an existing meeting")
     args.add_argument("--show-replies", action="store_true")
     args.add_argument(
         "--capture",
@@ -327,7 +425,7 @@ def parser() -> argparse.ArgumentParser:
         help="Command that writes raw PCM s16le mono at 16 kHz to stdout",
     )
     args.add_argument("--play", type=command_value, default="pw-play {wav}")
-    args.add_argument("--manual", action="store_true", help="Wake on Enter or SIGUSR1")
+    args.add_argument("--manual", action="store_true", help="Start a turn on Enter or SIGUSR1")
     args.add_argument("--tokens", type=Path)
     args.add_argument("--encoder", type=Path)
     args.add_argument("--decoder", type=Path)
@@ -369,8 +467,8 @@ async def run_cli(args: argparse.Namespace) -> None:
         preroll_ms=args.preroll_ms,
         max_seconds=args.max_seconds,
     )
-    wake = wake_detector(args)
-    play = CommandPlayback(args.play)
+    if args.meeting_id and args.project:
+        raise ValueError("Choose the project when preparing the meeting plan")
     loop = asyncio.get_running_loop()
     trigger = asyncio.Event()
     loop.add_signal_handler(signal.SIGUSR1, trigger.set)
@@ -391,6 +489,11 @@ async def run_cli(args: argparse.Namespace) -> None:
         async with JarvisClient(
             args.url, read_token(args.token_env), ca_cert=args.ca_cert
         ) as client:
+            if args.meeting_id:
+                await run_meeting(client, args, settings, trigger)
+                return
+            wake = wake_detector(args)
+            play = CommandPlayback(args.play)
             session_id = args.session_id or (await client.create_session(args.project))["id"]
 
             async def submit(wav: bytes) -> bytes | None:
