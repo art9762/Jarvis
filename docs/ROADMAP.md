@@ -25,7 +25,7 @@ Raspberry Pi 4 Model B с 64-битной ОС и USB-аудио держит м
 - PipeWire подавляет эхо колонки. Реплика владельца во время озвучки останавливает воспроизведение и становится следующим ходом разговора. Остановка фоновой задачи выполняется отдельной командой с указанием задачи, если выбор неоднозначен.
 - Отдельная сессия штатного Codex на Pi обслуживает беседу в рабочей папке с доступом на чтение. Кодовые задачи получают свои сессии на исполнителях. Jarvis сохраняет идентификаторы сессий и использует App Server для событий, возобновления и отмены.
 
-Сборки Codex `0.137.0` для Linux ARM64 и macOS ARM64 — исходная точка первого прогона. Владелец входит в штатный Codex на каждой машине. На Pi можно использовать `codex login --device-auth`. [Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Аутентификация Codex](https://learn.chatgpt.com/docs/auth?surface=cli) · [Подавление эха PipeWire](https://docs.pipewire.org/page_module_echo_cancel.html)
+Живой текстовый прогон на macOS ARM64 прошёл с Codex `0.174.0-alpha.17` из приложения ChatGPT. App Server `0.137.0` на Mac создал сессию, но живой ход завершился ошибкой. Сборка для Linux ARM64 остаётся для прогона на Pi. Владелец входит в штатный Codex на каждой машине. На Pi можно использовать `codex login --device-auth`. [Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Аутентификация Codex](https://learn.chatgpt.com/docs/auth?surface=cli) · [Подавление эха PipeWire](https://docs.pipewire.org/page_module_echo_cancel.html)
 
 ### Выполнение и восстановление
 

@@ -1,0 +1,19 @@
+database = ".jarvis/coordinator.sqlite3"
+heartbeat_ttl = 10
+
+[devices.phone]
+token_env = "JARVIS_PHONE_TOKEN"
+projects = ["demo"]
+
+[workers.mac]
+token_env = "JARVIS_MAC_TOKEN"
+rating = 100
+worktrees = ".jarvis/worktrees"
+journal = ".jarvis/mac.sqlite3"
+codex_command = ["codex"]
+timeout_seconds = 1800
+
+[workers.mac.projects.demo]
+path = "/absolute/path/to/repository"
+base_ref = "main"
+checks = [["git", "diff", "--check"]]

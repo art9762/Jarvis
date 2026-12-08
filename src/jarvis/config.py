@@ -1,0 +1,73 @@
+import os
+import tomllib
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+
+class DeviceConfig(Settings):
+    token_env: str = Field(min_length=1)
+    projects: frozenset[str]
+
+
+class ProjectConfig(Settings):
+    path: Path
+    base_ref: str = Field(default="main", min_length=1)
+    checks: tuple[tuple[str, ...], ...] = ()
+
+    @model_validator(mode="after")
+    def validate_checks(self) -> "ProjectConfig":
+        if any(not argv or not argv[0] for argv in self.checks):
+            raise ValueError("Each check must specify an executable")
+        return self
+
+
+class WorkerConfig(Settings):
+    token_env: str = Field(min_length=1)
+    rating: int = 0
+    projects: dict[str, ProjectConfig]
+    worktrees: Path
+    journal: Path
+    codex_command: tuple[str, ...] = ("codex",)
+    timeout_seconds: float = Field(default=1800, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_command(self) -> "WorkerConfig":
+        if not self.codex_command or not self.codex_command[0]:
+            raise ValueError("codex_command must specify an executable")
+        return self
+
+
+class Config(Settings):
+    database: Path
+    devices: dict[str, DeviceConfig]
+    workers: dict[str, WorkerConfig]
+    heartbeat_ttl: float = Field(default=10, gt=0, allow_inf_nan=False)
+
+    @classmethod
+    def load(cls, path: Path) -> "Config":
+        path = path.expanduser().resolve()
+        with path.open("rb") as stream:
+            config = cls.model_validate(tomllib.load(stream))
+
+        def absolute(location: Path) -> Path:
+            return (path.parent / location.expanduser()).absolute()
+
+        config.database = absolute(config.database)
+        for worker in config.workers.values():
+            worker.worktrees = absolute(worker.worktrees)
+            worker.journal = absolute(worker.journal)
+            for project in worker.projects.values():
+                project.path = absolute(project.path)
+        return config
+
+
+def read_token(name: str) -> str:
+    value = os.environ.get(name, "")
+    if not value or not value.isascii() or any(ord(char) < 33 or ord(char) > 126 for char in value):
+        raise ValueError(f"Set {name} to a non-empty ASCII token without whitespace")
+    return value
