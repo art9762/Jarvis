@@ -9,6 +9,7 @@ from .codex import ChildProcess, TurnOutcome, TurnResult, start_process, stop_pr
 
 FILE_TOOLS = frozenset({"Read", "Write", "Edit", "Glob", "Grep"})
 SAFE_TOOLS = FILE_TOOLS | {"EndConversation"}
+MIN_CLI_VERSION = (2, 1, 314)
 PROFILE_FLAGS = ("--safe-mode", "--setting-sources", "user")
 ASSISTANT_ERRORS = {
     "account_on_hold",
@@ -74,28 +75,44 @@ def _settings(cwd: Path) -> str:
     return json.dumps(settings, separators=(",", ":"))
 
 
-async def _native_login(command: tuple[str, ...], cwd: Path) -> bool:
-    child = await start_process((*command, "auth", "status", "--json"), cwd)
+async def _read_cli_metadata(command: tuple[str, ...], cwd: Path) -> bytes | None:
+    child = await start_process(command, cwd)
     try:
         async with asyncio.timeout(10):
             data = bytearray()
             while part := await child.stdout.read(4096):
                 if len(data) + len(part) > 16_384:
-                    return False
+                    return None
                 data.extend(part)
-            if await child.process.wait() != 0:
-                return False
-            account = json.loads(data)
-        return (
-            isinstance(account, dict)
-            and account.get("loggedIn") is True
-            and account.get("authMethod") == "oauth_token"
-            and account.get("apiProvider") == "firstParty"
-        )
-    except (TimeoutError, ValueError, RecursionError):
-        return False
+            return bytes(data) if await child.process.wait() == 0 else None
+    except TimeoutError:
+        return None
     finally:
         await stop_process(child)
+
+
+async def _native_login(command: tuple[str, ...], cwd: Path) -> bool:
+    data = await _read_cli_metadata((*command, "auth", "status", "--json"), cwd)
+    if data is None:
+        return False
+    try:
+        account = json.loads(data)
+    except (ValueError, RecursionError):
+        return False
+    return (
+        isinstance(account, dict)
+        and account.get("loggedIn") is True
+        and account.get("authMethod") == "oauth_token"
+        and account.get("apiProvider") == "firstParty"
+    )
+
+
+async def _supported_cli(command: tuple[str, ...], cwd: Path) -> bool:
+    version = await _read_cli_metadata((*command, "--version"), cwd)
+    if version is None:
+        return False
+    match = re.match(rb"^(\d+)\.(\d+)\.(\d+)\s+\(Claude Code\)", version.strip())
+    return match is not None and tuple(map(int, match.groups())) >= MIN_CLI_VERSION
 
 
 def _session_id(event: dict) -> str | None:
@@ -177,6 +194,8 @@ async def _drive(
 ) -> TurnResult:
     prefix = (*command, *PROFILE_FLAGS, "--settings", _settings(cwd))
     try:
+        if not await _supported_cli(command, cwd):
+            return state.result("failed", "Claude Code 2.1.314 or later is required.")
         if not await _native_login(prefix, cwd):
             return state.result("failed", "Claude Code requires the owner's native OAuth login.")
         child = await start_process(
@@ -190,6 +209,8 @@ async def _drive(
                 "stream-json",
                 "--permission-mode",
                 "dontAsk",
+                "--permission-prompts",
+                "none",
                 "--tools",
                 ",".join(sorted(FILE_TOOLS)),
                 "--strict-mcp-config",

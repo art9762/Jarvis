@@ -60,6 +60,8 @@ class Report(BaseModel):
     codex_thread_id: str | None = None
     codex_turn_id: str | None = None
     git_status: str | None = None
+    engine: str | None = None
+    agent_session_id: str | None = None
     checks: list[CheckResult] = Field(default_factory=list)
 
 

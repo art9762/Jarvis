@@ -1,11 +1,15 @@
 import asyncio
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 from jarvis.claude import run_claude
+from jarvis.config import ProjectConfig, WorkerConfig
+from jarvis.core import Assignment, TaskStatus
+from jarvis.runner import run_assignment
 
 SESSION = "f7aebd05-3407-4f89-a2ee-26cd1fb122f3"
 FAKE = r"""
@@ -16,6 +20,9 @@ import time
 from pathlib import Path
 
 case, *args = sys.argv[1:]
+if args == ['--version']:
+    print('2.1.233 (Claude Code)' if case == 'old' else '2.1.337 (Claude Code)')
+    sys.exit(0)
 assert '--safe-mode' in args
 assert args[args.index('--setting-sources') + 1] == 'user'
 settings = json.loads(args[args.index('--settings') + 1])
@@ -41,6 +48,7 @@ def option(flag):
 
 assert '--print' in args and '--verbose' in args
 assert option('--permission-mode') == 'dontAsk'
+assert option('--permission-prompts') == 'none'
 assert option('--output-format') == 'stream-json'
 assert option('--input-format') == 'text'
 assert option('--disallowed-tools') == 'mcp__*'
@@ -202,3 +210,57 @@ def test_claude_stops_running_process_before_reporting_cancellation(fake):
     assert result.thread_id == SESSION
     with pytest.raises(ProcessLookupError):
         os.kill(int(started.read_text()), 0)
+
+
+def test_old_claude_cli_is_rejected_before_model_call(fake):
+    result = asyncio.run(run_claude(command(fake, "old"), fake[1], PROMPT, asyncio.Event(), 5))
+    assert result.status == "failed"
+    assert "2.1.314" in result.summary
+
+
+def test_configured_claude_engine_uses_the_normal_worker_worktree(fake, tmp_path):
+    repository = tmp_path / "base"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repository)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repository),
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "Fixture",
+        ],
+        check=True,
+    )
+    worker = WorkerConfig(
+        token_env="FIXTURE_TOKEN",
+        engine="claude",
+        claude_command=command(fake, "write"),
+        projects={},
+        worktrees=tmp_path / "trees",
+        journal=tmp_path / "worker.sqlite",
+    )
+    assignment = Assignment(
+        attempt_id="claude-attempt",
+        task_id="claude-task",
+        project_id="demo",
+        prompt=PROMPT,
+        cancel_requested=False,
+        started=True,
+    )
+    project = ProjectConfig(path=repository, checks=(("git", "diff", "--check"),))
+    status, report = asyncio.run(run_assignment(assignment, project, worker, asyncio.Event()))
+    assert status is TaskStatus.SUCCEEDED
+    assert report.engine == "claude" and report.agent_session_id
+    assert report.codex_thread_id is None
+    assert report.checks[0].exit_code == 0
+    assert (Path(report.worktree) / "marker.txt").read_text() == "jarvis fixture\n"
+    assert not (repository / "marker.txt").exists()
