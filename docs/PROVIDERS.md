@@ -19,3 +19,32 @@
 ## CheapVibeCode
 
 В публичной инструкции сервиса указан базовый URL `https://ru.cheapvibecode.ru/v1`. ID выберите по каталогу самого сервиса. Для живого теста нужен ключ от своего аккаунта и модель, которая проходит проверку инструментов. [Документация CheapVibeCode](https://cheapvibecode.ru/en/docs)
+
+## Исполнитель с API модели
+
+Отдельный исполнитель может выполнять кодовые задачи через любой из описанных контрактов.
+
+```toml
+[workers.api_mac]
+engine = "provider"
+token_env = "JARVIS_API_WORKER_TOKEN"
+worktrees = ".jarvis/api-worktrees"
+journal = ".jarvis/api-worker.sqlite3"
+
+[workers.api_mac.provider]
+dialect = "openai_chat_completions"
+base_url = "https://ru.cheapvibecode.ru/v1"
+model = "model-id-from-your-provider"
+token_env = "JARVIS_PROVIDER_API_KEY"
+
+[workers.api_mac.projects.demo]
+path = "/absolute/path/to/repository"
+base_ref = "main"
+checks = [["git", "diff", "--check"]]
+```
+
+Задайте ID модели из доступного списка провайдера. Токены Jarvis и ключ API задаются отдельно в окружении. Запустите исполнителя командой `uv run --locked jarvis worker --id api_mac`. Обычный исполнитель сохраняет штатный вход Codex.
+
+Перед отправкой запроса проекта Jarvis проверяет два хода с инструментом: модель вызывает запись файла в одноразовом подкаталоге рабочего дерева и получает проверенный результат. Если этот обмен не прошёл, задача получает статус ошибки. Для самой задачи модель может просматривать каталоги, читать, записывать, изменять и удалять UTF-8 файлы в Git worktree. Git-метаданные и символические ссылки защищены. Заданные в проекте проверки запускает локальный исполнитель, а отчёт содержит их реальные коды завершения.
+
+Автоматические тесты проверяют три контракта через имитаторы API и выполняют пробу инструментов и проверки в реальном временном Git worktree. Живой вызов CheapVibeCode требует настроенного ключа и выбранной модели.
