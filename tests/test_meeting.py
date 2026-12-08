@@ -6,11 +6,12 @@ from typing import Annotated
 
 import httpx
 import pytest
-from fastapi import Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from jarvis.api import create_app
 from jarvis.config import Config, DeviceConfig
-from jarvis.core import Queue
+from jarvis.core import Conflict, NotFound, Queue
 from jarvis.dialogue_models import DialogueReply
 from jarvis.meeting import MeetingService
 from jarvis.meeting_api import meeting_router
@@ -74,15 +75,17 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setenv("TEST_MEETING_OWNER", "meeting-fixture-owner")
     monkeypatch.setenv("TEST_MEETING_OTHER", "meeting-fixture-other")
     path = tmp_path / "coordinator.sqlite3"
-    config = Config(
-        database=path,
-        devices={
-            "owner": DeviceConfig(token_env="TEST_MEETING_OWNER", projects=DEMO),
-            "other": DeviceConfig(token_env="TEST_MEETING_OTHER", projects=DEMO),
-        },
-        workers={},
-    )
-    return create_app(config), Queue(SQLiteStore(path), {}), path
+    app = FastAPI()
+
+    @app.exception_handler(NotFound)
+    async def not_found(request: Request, error: NotFound):
+        return JSONResponse({"detail": str(error)}, status_code=404)
+
+    @app.exception_handler(Conflict)
+    async def conflict(request: Request, error: Conflict):
+        return JSONResponse({"detail": str(error)}, status_code=409)
+
+    return app, Queue(SQLiteStore(path), {}), path
 
 
 def wire(setup, **options):
@@ -404,3 +407,21 @@ def test_sherpa_adapter_feeds_normalized_pcm_and_flushes(tmp_path, monkeypatch):
     assert asyncio.run(adapter.embed(wave)) == (1.0, 2.0)
     assert asyncio.run(adapter.embed(wave)) == (1.0, 2.0)
     assert calls == ["loaded", "samples", "finished", "samples", "finished"]
+
+
+def test_coordinator_exposes_meeting_api(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEST_MEETING_OWNER", "meeting-fixture-owner")
+    config = Config(
+        database=tmp_path / "api.sqlite",
+        devices={"owner": DeviceConfig(token_env="TEST_MEETING_OWNER", projects=DEMO)},
+        workers={},
+    )
+
+    async def scenario():
+        async with client(create_app(config)) as web:
+            assert (await web.post(BASE, json={"participants": ["Alice"]})).status_code == 401
+            created = await web.post(BASE, headers=OWNER, json={"participants": ["Alice", "Bob"]})
+            assert created.status_code == 201
+            assert len(created.json()["participants"]) == 2
+
+    asyncio.run(scenario())

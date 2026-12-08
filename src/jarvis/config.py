@@ -92,6 +92,13 @@ class TelegramConfig(Settings):
     chat_id: int = Field(strict=True, ge=1, le=0xFF_FFFF_FFFF)
 
 
+class MeetingConfig(Settings):
+    speaker_model: Path | None = None
+    speaker_threads: int = Field(default=1, ge=1, le=16)
+    min_similarity: float = Field(default=0.75, ge=0, le=1)
+    min_margin: float = Field(default=0.1, gt=0, le=2)
+
+
 class Config(Settings):
     database: Path
     devices: dict[str, DeviceConfig]
@@ -100,6 +107,7 @@ class Config(Settings):
     dialogue: CodexDialogueConfig | None = None
     speech: SpeechConfig | None = None
     telegram: TelegramConfig | None = None
+    meetings: MeetingConfig = Field(default_factory=MeetingConfig)
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -111,6 +119,8 @@ class Config(Settings):
             return (path.parent / location.expanduser()).absolute()
 
         config.database = absolute(config.database)
+        if config.meetings.speaker_model is not None:
+            config.meetings.speaker_model = absolute(config.meetings.speaker_model)
         if config.dialogue is not None:
             config.dialogue.cwd = absolute(config.dialogue.cwd)
         if config.speech is not None:
