@@ -6,9 +6,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .claude import run_claude
-from .codex import ChildProcess, run_codex, start_process, stop_process
-from .config import ProjectConfig, WorkerConfig
+from .codex import ChildProcess, TurnResult, run_codex, start_process, stop_process
+from .config import ProjectConfig, WorkerConfig, read_token
 from .core import Assignment, CheckResult, Report, TaskStatus
+from .provider_runner import run_provider
+from .providers import ProviderClient, ProviderError
 
 
 @dataclass
@@ -74,6 +76,28 @@ async def git(
     *args: str,
 ) -> CommandResult:
     return await execute(("git", "-c", "core.hooksPath=/dev/null", *args), cwd, cancel, timeout)
+
+
+async def run_engine(
+    worker: WorkerConfig, cwd: Path, prompt: str, cancel: asyncio.Event
+) -> TurnResult:
+    if worker.engine == "claude":
+        return await run_claude(worker.claude_command, cwd, prompt, cancel, worker.timeout_seconds)
+    if worker.engine == "provider":
+        settings = worker.provider
+        assert settings is not None
+        try:
+            client = ProviderClient(
+                dialect=settings.dialect,
+                base_url=settings.base_url,
+                model=settings.model,
+                api_key=read_token(settings.token_env),
+                timeout=settings.timeout,
+            )
+        except (ValueError, ProviderError):
+            return TurnResult("failed", "Provider settings or API credential are unavailable.")
+        return await run_provider(client, cwd, prompt, cancel, worker.timeout_seconds)
+    return await run_codex(worker.codex_command, cwd, prompt, cancel, worker.timeout_seconds)
 
 
 async def run_assignment(
@@ -145,14 +169,7 @@ async def run_assignment(
         status = TaskStatus.CANCELLED
         report.summary = "Cancelled before starting Codex."
     else:
-        if worker.engine == "claude":
-            result = await run_claude(
-                worker.claude_command, worktree, assignment.prompt, cancel, timeout
-            )
-        else:
-            result = await run_codex(
-                worker.codex_command, worktree, assignment.prompt, cancel, timeout
-            )
+        result = await run_engine(worker, worktree, assignment.prompt, cancel)
         report.summary = result.summary
         report.agent_session_id = result.thread_id
         if worker.engine == "codex":

@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Jarvis</title>
+  <link rel="icon" href="/panel/mark.png" type="image/png">
+  <link rel="stylesheet" href="/panel/panel.css">
+  <script type="module" src="/panel/panel.js"></script>
+</head>
+<body>
+  <a href="#main" class="skip-link">К содержимому</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="/panel/" class="brand"><span class="brand-mark" aria-hidden="true"></span>Jarvis</a>
+      <nav id="navigation" aria-label="Разделы" hidden>
+        <button id="tasks-tab" class="nav-button" type="button" aria-pressed="true">Задачи</button>
+        <button id="dialogue-tab" class="nav-button" type="button" aria-pressed="false">Диалог</button>
+      </nav>
+      <div class="connection">
+        <span id="connection-state" class="connection-state" role="status">Не подключено</span>
+        <button id="disconnect" type="button" class="disconnect" hidden>Отключиться</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="container">
+    <section id="connect-view" class="connect-view" aria-labelledby="connect-title">
+      <div class="connect-card">
+        <span class="brand-mark connect-mark" aria-hidden="true"></span>
+        <h1 id="connect-title">Подключение к Jarvis</h1>
+        <form id="connect-form" autocomplete="off">
+          <label for="token">Токен устройства</label>
+          <input id="token" type="password" required autocomplete="off"
+                 spellcheck="false" autocapitalize="off">
+          <p id="connect-notice" class="notice" role="status"></p>
+          <button id="connect-button" class="primary" type="submit">Подключиться</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="tasks-view" aria-labelledby="tasks-title" hidden>
+      <div class="page-heading">
+        <h1 id="tasks-title">Задачи</h1>
+        <button id="new-task" class="primary" type="button">Новая задача<span aria-hidden="true">+</span></button>
+      </div>
+      <div class="workspace">
+        <section class="queue" aria-label="Список задач">
+          <div class="queue-toolbar">
+            <div class="filters" role="group" aria-label="Фильтр задач">
+              <button id="filter-all" type="button" aria-pressed="true">Все <span id="all-count">0</span></button>
+              <button id="filter-active" type="button" aria-pressed="false">Активные <span id="active-count">0</span></button>
+            </div>
+            <button id="refresh" class="text-button" type="button">Обновить</button>
+          </div>
+          <p id="queue-notice" class="notice queue-notice" role="status"></p>
+          <ul id="task-list" class="task-list"></ul>
+        </section>
+
+        <section id="composer" class="card composer" aria-labelledby="composer-title">
+          <h2 id="composer-title">Новая задача</h2>
+          <form id="task-form" class="fields" autocomplete="off">
+            <label for="project-id">ID проекта</label>
+            <input id="project-id" type="text" required maxlength="128"
+                   placeholder="Например, demo" autocapitalize="off" spellcheck="false">
+            <label for="prompt">Что сделать</label>
+            <textarea id="prompt" rows="4" required maxlength="32000"
+                      placeholder="Опиши задачу для исполнителя"></textarea>
+            <p id="task-notice" class="notice" role="status"></p>
+            <div class="form-actions">
+              <button id="create-task" class="primary" type="submit">Поставить задачу</button>
+            </div>
+          </form>
+        </section>
+
+        <section id="task-detail" class="card detail" aria-labelledby="detail-heading" hidden>
+          <button id="back-to-queue" type="button" class="text-button back">К списку задач</button>
+          <header class="detail-header">
+            <h2 id="detail-heading" tabindex="-1"></h2>
+            <span id="detail-status" class="badge"></span>
+          </header>
+          <dl id="task-facts" class="facts"></dl>
+          <h3>Запрос</h3>
+          <p id="detail-prompt" class="long-text"></p>
+          <div id="report"></div>
+          <p id="detail-notice" class="notice" role="status"></p>
+          <button id="cancel-task" class="danger" type="button" hidden>Запросить отмену</button>
+        </section>
+      </div>
+    </section>
+
+    <section id="dialogue-view" aria-labelledby="dialogue-title" hidden>
+      <div class="page-heading">
+        <h1 id="dialogue-title">Диалог</h1>
+        <button id="new-session" class="secondary" type="button" hidden>Новый диалог</button>
+      </div>
+      <div class="dialogue-layout">
+        <section class="card dialogue-card" aria-label="Реплики">
+          <form id="session-form" class="fields" autocomplete="off">
+            <label for="dialogue-project">ID проекта <small>необязательно</small></label>
+            <input id="dialogue-project" type="text" maxlength="128"
+                   placeholder="Например, demo" autocapitalize="off" spellcheck="false">
+            <div class="form-actions"><button id="start-session" class="primary" type="submit">Начать диалог</button></div>
+          </form>
+          <ol id="turns" class="turns" aria-live="polite" hidden></ol>
+          <form id="turn-form" class="fields turn-form" autocomplete="off" hidden>
+            <label for="dialogue-text">Реплика</label>
+            <textarea id="dialogue-text" rows="3" maxlength="32000" placeholder="Введите сообщение"></textarea>
+            <div class="form-actions">
+              <button id="send-text" class="primary" type="submit">Отправить текст</button>
+            </div>
+            <div class="file-field">
+              <label for="dialogue-wav">Запись WAV</label>
+              <input id="dialogue-wav" type="file" accept="audio/wav,.wav">
+              <button id="send-wav" class="secondary" type="button">Отправить WAV</button>
+            </div>
+          </form>
+          <p id="dialogue-notice" class="notice" role="status"></p>
+        </section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+set(IDF_TARGET esp32s3 CACHE STRING "Jarvis firmware target")
+set(SDKCONFIG_DEFAULTS "sdkconfig.defaults")
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/private/config.defaults")
+    list(APPEND SDKCONFIG_DEFAULTS "private/config.defaults")
+endif()
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(jarvis_esp32s3)

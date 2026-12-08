@@ -27,6 +27,7 @@ from .dialogue_api import dialogue_router
 from .dialogue_codex import CodexDialogue
 from .dialogue_models import Speech
 from .dialogue_store import SQLiteDialogueStore
+from .panel import panel_router
 from .storage import SQLiteStore
 from .telegram import TelegramNotifier
 
@@ -162,6 +163,7 @@ def create_app(config: Config) -> FastAPI:
     device_identity = authenticate(devices)
     worker_identity = authenticate(workers)
     app.include_router(dialogue_router(dialogue, device_identity))
+    app.include_router(panel_router())
 
     @app.exception_handler(NotFound)
     async def not_found(request: Request, exc: NotFound) -> JSONResponse:

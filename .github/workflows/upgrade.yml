@@ -1,0 +1,28 @@
+name: Installed upgrade
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Fetch immutable baseline
+        run: git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-alpha.1:refs/tags/v0.1.0-alpha.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Verify installed wheel upgrade
+        run: uv run --no-project --python 3.12 python scripts/verify_upgrade.py

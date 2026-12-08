@@ -29,6 +29,14 @@ class ProjectConfig(Settings):
         return self
 
 
+class ProviderConfig(Settings):
+    dialect: str = Field(min_length=1)
+    base_url: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    token_env: str = Field(min_length=1)
+    timeout: float = Field(default=90, gt=0, allow_inf_nan=False)
+
+
 class WorkerConfig(Settings):
     token_env: str = Field(min_length=1)
     rating: int = 0
@@ -36,8 +44,9 @@ class WorkerConfig(Settings):
     worktrees: Path
     journal: Path
     codex_command: tuple[str, ...] = ("codex",)
-    engine: Literal["codex", "claude"] = "codex"
+    engine: Literal["codex", "provider", "claude"] = "codex"
     claude_command: tuple[str, ...] = ("claude",)
+    provider: ProviderConfig | None = None
     timeout_seconds: float = Field(default=1800, gt=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
@@ -46,6 +55,8 @@ class WorkerConfig(Settings):
             raise ValueError("codex_command must specify an executable")
         if not self.claude_command or not self.claude_command[0]:
             raise ValueError("claude_command must specify an executable")
+        if self.engine == "provider" and self.provider is None:
+            raise ValueError("The provider engine requires provider settings")
         return self
 
 
