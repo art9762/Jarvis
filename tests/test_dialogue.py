@@ -5,11 +5,11 @@ from typing import Annotated
 
 import httpx
 import pytest
-from fastapi import Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 
-from jarvis.api import create_app
 from jarvis.config import Config, DeviceConfig
-from jarvis.core import Queue, TaskStatus
+from jarvis.core import Conflict, NotFound, Queue, TaskStatus
 from jarvis.dialogue import DialogueReply, DialogueService
 from jarvis.dialogue_api import dialogue_router
 from jarvis.dialogue_models import TurnStatus
@@ -60,7 +60,16 @@ def setup(tmp_path, monkeypatch):
         },
         workers={},
     )
-    app = create_app(config)
+    app = FastAPI()
+
+    @app.exception_handler(NotFound)
+    async def not_found(request: Request, error: NotFound):
+        return JSONResponse({"detail": str(error)}, status_code=404)
+
+    @app.exception_handler(Conflict)
+    async def conflict(request: Request, error: Conflict):
+        return JSONResponse({"detail": str(error)}, status_code=409)
+
     queue = Queue(SQLiteStore(config.database), {})
     return app, queue, config
 
