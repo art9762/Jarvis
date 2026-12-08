@@ -1,4 +1,6 @@
 import os
+import re
+import stat
 import tomllib
 from pathlib import Path
 
@@ -71,3 +73,19 @@ def read_token(name: str) -> str:
     if not value or not value.isascii() or any(ord(char) < 33 or ord(char) > 126 for char in value):
         raise ValueError(f"Set {name} to a non-empty ASCII token without whitespace")
     return value
+
+
+def load_environment(path: Path) -> None:
+    with path.expanduser().open("rb") as stream:
+        if os.fstat(stream.fileno()).st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+            raise ValueError("The environment file must be private to the service account")
+        values = tomllib.load(stream)
+    for name, value in values.items():
+        if (
+            not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
+            or not isinstance(value, str)
+            or "\0" in value
+        ):
+            raise ValueError("The environment file must contain only string environment variables")
+    for name, value in values.items():
+        os.environ.setdefault(name, value)

@@ -13,7 +13,7 @@ import httpx
 import uvicorn
 
 from .api import create_app
-from .config import Config, read_token
+from .config import Config, load_environment, read_token
 from .worker import Worker, worker_lock_path
 
 logger = logging.getLogger(__name__)
@@ -107,6 +107,7 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     parser = argparse.ArgumentParser(prog="jarvis")
     parser.add_argument("--config", type=Path, default=Path("jarvis.local.toml"))
+    parser.add_argument("--env-file", type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
 
     serve = commands.add_parser("serve")
@@ -122,6 +123,8 @@ def main() -> None:
 
     args = parser.parse_args()
     try:
+        if args.env_file is not None:
+            load_environment(args.env_file)
         config = Config.load(args.config)
         if args.command == "serve":
             has_tls = bool(args.ssl_certfile and args.ssl_keyfile)

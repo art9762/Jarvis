@@ -5,3 +5,4 @@ __pycache__/
 dist/
 .jarvis/
 jarvis.local.toml
+jarvis.env.toml
