@@ -424,3 +424,46 @@ def test_worker_retries_acknowledged_start_without_second_launch(setup):
             assert (checkout / "starts.txt").read_text() == "turn started\n"
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("started", "already_requested", "expected"),
+    [
+        (False, False, "cancelled"),
+        (False, True, "cancelled"),
+        (True, False, "interrupted"),
+        (True, True, "interrupted"),
+    ],
+)
+def test_cancel_after_assigned_worker_is_removed(setup, started, already_requested, expected):
+    async def scenario():
+        old = create_app(setup)
+        async with client(old, OWNER) as owner, client(old, MAC) as worker:
+            task = await submit(owner, "write-marker")
+            assigned = await worker.post(POLL, json=PROTOCOL)
+            assert assigned.status_code == 200
+            attempt = assigned.json()["attempt_id"]
+            if started:
+                reply = await worker.post(
+                    f"/worker/v1/attempts/{attempt}/start",
+                    json={**PROTOCOL, "claim_id": str(uuid4())},
+                )
+                assert reply.status_code == 200 and reply.json()["started"]
+            if already_requested:
+                pending = await owner.post(f"{TASKS}/{task['id']}/cancel")
+                assert pending.json()["status"] == "cancel_requested"
+
+        restarted = create_app(
+            setup.model_copy(update={"workers": {"spare": setup.workers["spare"]}})
+        )
+        async with client(restarted, OWNER) as owner, client(restarted, MAC) as removed:
+            assert (await removed.post(POLL, json=PROTOCOL)).status_code == 401
+            cancelled = await owner.post(f"{TASKS}/{task['id']}/cancel")
+            assert cancelled.status_code == 200
+            state = cancelled.json()
+            assert state["status"] == expected
+            assert state["attempt_id"] == attempt
+            assert state["report"]["summary"]
+            assert (await owner.post(f"{TASKS}/{task['id']}/cancel")).json() == state
+
+    asyncio.run(scenario())

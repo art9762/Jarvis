@@ -203,16 +203,32 @@ class Queue:
     def cancel_task(self, task_id: str, projects: frozenset[str]) -> Task:
         with self.store.transaction() as transaction:
             task = _require_task(transaction, task_id, projects)
-            if task.status in TERMINAL_STATUSES or task.status == TaskStatus.CANCEL_REQUESTED:
+            if task.status in TERMINAL_STATUSES:
                 return task
-            task.status = (
-                TaskStatus.CANCELLED
-                if task.status == TaskStatus.QUEUED
-                else TaskStatus.CANCEL_REQUESTED
-            )
+
+            attempt = None
+            if task.attempt_id is not None and task.worker_id not in self.workers:
+                attempt = transaction.get_attempt(task.attempt_id)
+
+            if attempt is not None:
+                if attempt.started:
+                    task.status = TaskStatus.INTERRUPTED
+                    task.report = Report(
+                        summary="The worker was removed before confirming a result."
+                    )
+                else:
+                    task.status = TaskStatus.CANCELLED
+                    task.report = Report(summary="The worker was removed before starting the task.")
+            elif task.status == TaskStatus.QUEUED:
+                task.status = TaskStatus.CANCELLED
+            elif task.status == TaskStatus.CANCEL_REQUESTED:
+                return task
+            else:
+                task.status = TaskStatus.CANCEL_REQUESTED
+
             task.updated_at = datetime.now(UTC)
             transaction.update_task(task)
-            if task.status == TaskStatus.CANCELLED:
+            if task.status in TERMINAL_STATUSES:
                 self._notify_terminal(transaction, task)
             return task
 
