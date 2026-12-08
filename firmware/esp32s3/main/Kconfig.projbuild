@@ -1,0 +1,67 @@
+menu "Jarvis pocket client"
+
+config JARVIS_WIFI_SSID
+    string "Wi-Fi SSID"
+    default ""
+
+config JARVIS_WIFI_PASSWORD
+    string "Wi-Fi WPA2 passphrase"
+    default ""
+
+config JARVIS_API_ORIGIN
+    string "Jarvis HTTPS origin, including optional port"
+    default ""
+
+config JARVIS_API_TOKEN
+    string "Jarvis device token"
+    default ""
+
+config JARVIS_PROJECT
+    string "Default Jarvis project ID (optional)"
+    default ""
+
+config JARVIS_SNTP_SERVER
+    string "SNTP host for TLS time validation"
+    default "pool.ntp.org"
+
+config JARVIS_BUTTON_PIN
+    int "Normally open button to ground"
+    range 0 48
+    default 7
+
+config JARVIS_LED_PIN
+    int "Active high status LED, -1 to disable"
+    range -1 48
+    default 18
+
+config JARVIS_MIC_BCLK_PIN
+    int "I2S microphone BCLK"
+    range 0 48
+    default 4
+
+config JARVIS_MIC_WS_PIN
+    int "I2S microphone WS"
+    range 0 48
+    default 5
+
+config JARVIS_MIC_DATA_PIN
+    int "I2S microphone data out"
+    range 0 48
+    default 6
+
+config JARVIS_SPK_BCLK_PIN
+    int "I2S amplifier BCLK"
+    range 0 48
+    default 12
+
+config JARVIS_SPK_WS_PIN
+    int "I2S amplifier WS"
+    range 0 48
+    default 13
+
+config JARVIS_SPK_DATA_PIN
+    int "I2S amplifier data in"
+    range 0 48
+    default 14
+
+endmenu

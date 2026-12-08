@@ -1,0 +1,35 @@
+name: ESP32-S3
+
+on:
+  pull_request:
+    paths:
+      - 'firmware/esp32s3/**'
+      - '.github/workflows/esp32.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'firmware/esp32s3/**'
+      - '.github/workflows/esp32.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  esp32:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test host WAV encoder and decoder
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
+            -I firmware/esp32s3/main firmware/esp32s3/main/wav.c \
+            firmware/esp32s3/tests/test_wav.c -o "$RUNNER_TEMP/jarvis-test-wav"
+          "$RUNNER_TEMP/jarvis-test-wav"
+      - name: Build ESP32-S3 firmware
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE/firmware/esp32s3:/project" -w /project \
+            espressif/idf:v5.5.6@sha256:bf72fe7a15c22849a9a94147301165a545fb8905d97c176cf748e3e4614cac84 \
+            idf.py build
