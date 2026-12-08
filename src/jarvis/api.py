@@ -1,7 +1,10 @@
+import asyncio
+from contextlib import asynccontextmanager
 from secrets import compare_digest
 from typing import Annotated
 from uuid import UUID
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -20,6 +23,7 @@ from .core import (
     WorkerSpec,
 )
 from .storage import SQLiteStore
+from .telegram import TelegramNotifier
 
 
 class TaskInput(BaseModel):
@@ -61,15 +65,36 @@ def create_app(config: Config) -> FastAPI:
     if len(all_tokens) != len(set(all_tokens)):
         raise ValueError("Use a different token for each device and worker")
 
+    store = SQLiteStore(config.database)
     queue = Queue(
-        SQLiteStore(config.database),
+        store,
         {
             name: WorkerSpec(projects=frozenset(worker.projects), rating=worker.rating)
             for name, worker in config.workers.items()
         },
         heartbeat_ttl=config.heartbeat_ttl,
+        enqueue_notifications=config.telegram is not None,
     )
-    app = FastAPI(title="Jarvis", version="0.1.0-alpha.1")
+    telegram = config.telegram
+    bot_token = read_token(telegram.token_env) if telegram is not None else None
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if telegram is None or bot_token is None:
+            yield
+            return
+        async with (
+            httpx.AsyncHTTPTransport(trust_env=False) as transport,
+            asyncio.TaskGroup() as tasks,
+        ):
+            notifier = TelegramNotifier(store, transport, token=bot_token, chat_id=telegram.chat_id)
+            delivery = tasks.create_task(notifier.run())
+            try:
+                yield
+            finally:
+                delivery.cancel()
+
+    app = FastAPI(title="Jarvis", version="0.1.0-alpha.1", lifespan=lifespan)
     bearer = HTTPBearer(auto_error=False)
 
     def authenticate(tokens: dict[str, str]):
