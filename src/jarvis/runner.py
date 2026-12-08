@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .claude import run_claude
 from .codex import ChildProcess, TurnResult, run_codex, start_process, stop_process
 from .config import ProjectConfig, WorkerConfig, read_token
 from .core import Assignment, CheckResult, Report, TaskStatus
@@ -80,6 +81,8 @@ async def git(
 async def run_engine(
     worker: WorkerConfig, cwd: Path, prompt: str, cancel: asyncio.Event
 ) -> TurnResult:
+    if worker.engine == "claude":
+        return await run_claude(worker.claude_command, cwd, prompt, cancel, worker.timeout_seconds)
     if worker.engine == "provider":
         settings = worker.provider
         assert settings is not None
@@ -161,15 +164,17 @@ async def run_assignment(
         )
         return (TaskStatus.CANCELLED if prepared.cancelled else TaskStatus.FAILED), report
 
-    report = Report(summary="", branch=branch, worktree=str(worktree))
+    report = Report(summary="", branch=branch, worktree=str(worktree), engine=worker.engine)
     if cancel.is_set():
         status = TaskStatus.CANCELLED
         report.summary = "Cancelled before starting Codex."
     else:
         result = await run_engine(worker, worktree, assignment.prompt, cancel)
         report.summary = result.summary
-        report.codex_thread_id = result.thread_id
-        report.codex_turn_id = result.turn_id
+        report.agent_session_id = result.thread_id
+        if worker.engine == "codex":
+            report.codex_thread_id = result.thread_id
+            report.codex_turn_id = result.turn_id
         status = {
             "completed": TaskStatus.SUCCEEDED,
             "failed": TaskStatus.FAILED,
