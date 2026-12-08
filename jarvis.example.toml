@@ -17,3 +17,24 @@ timeout_seconds = 1800
 path = "/absolute/path/to/repository"
 base_ref = "main"
 checks = [["git", "diff", "--check"]]
+
+# Включите для обычного разговора через штатный Codex под входом координатора.
+# [dialogue]
+# cwd = "/absolute/path/to/dialogue"
+# command = ["codex"]
+# timeout = 90
+
+# Включите при наличии локальных речевых моделей и исполняемых файлов.
+# [speech]
+# whisper_model = "/absolute/path/to/ggml-tiny.bin"
+# piper_model = "/absolute/path/to/ru_RU-irina-medium.onnx"
+# whisper_command = ["whisper-cli"]
+# piper_command = ["piper"]
+# ffmpeg_command = ["ffmpeg"]
+# language = "ru"
+
+# Включите только для облачного распознавания активных реплик.
+# [speech.cloud]
+# base_url = "https://api.openai.com/v1"
+# token_env = "JARVIS_STT_TOKEN"
+# model = "gpt-4o-mini-transcribe"

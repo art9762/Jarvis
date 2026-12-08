@@ -115,6 +115,9 @@ def signal_group(process: asyncio.subprocess.Process, sig: signal.Signals) -> No
         os.killpg(process.pid, sig)
     except ProcessLookupError:
         pass
+    except PermissionError:
+        if process.returncode is None:
+            raise
 
 
 async def drain_output(stream: asyncio.StreamReader) -> None:
@@ -131,7 +134,7 @@ async def stop_process(child: ChildProcess) -> None:
             try:
                 await asyncio.wait_for(process.wait(), timeout=1)
             except TimeoutError:
-                process.stdin.transport.abort()
+                pass
             else:
                 return
         signal_group(process, signal.SIGTERM)
@@ -166,8 +169,9 @@ def turn_failure_reason(turn: dict[str, Any]) -> str:
 
 
 class AppServer:
-    def __init__(self, child: ChildProcess) -> None:
+    def __init__(self, child: ChildProcess, *, read_only: bool = False) -> None:
         self.child = child
+        self.read_only = read_only
         self.next_request_id = 0
         self.thread_id: str | None = None
         self.turn_id: str | None = None
@@ -250,7 +254,13 @@ class AppServer:
         return TurnResult(status, summary, self.thread_id, self.turn_id)
 
     async def run(
-        self, cwd: Path, prompt: str, cancel: asyncio.Event, timeout: float
+        self,
+        cwd: Path,
+        prompt: str,
+        cancel: asyncio.Event,
+        timeout: float,
+        *,
+        thread_id: str | None = None,
     ) -> TurnResult:
         try:
             async with asyncio.timeout(min(timeout, 30)):
@@ -267,19 +277,24 @@ class AppServer:
                 await self.send({"method": "initialized", "params": {}})
                 if cancel.is_set():
                     return self.result("cancelled", "Cancelled before starting the Codex turn.")
-                thread = await self.request(
-                    "thread/start",
-                    {
-                        "cwd": str(cwd),
-                        "approvalPolicy": "never",
-                        "sandbox": "workspace-write",
-                        "developerInstructions": (
-                            "Work in the supplied local Git worktree. Leave changes local for the "
-                            "owner to review. Do not publish code or send external messages. "
-                            "Do not collect or disclose credentials."
-                        ),
-                    },
-                )
+                method = "thread/resume" if thread_id else "thread/start"
+                options: dict[str, Any] = {
+                    "cwd": str(cwd),
+                    "approvalPolicy": "never",
+                    "sandbox": "read-only" if self.read_only else "workspace-write",
+                    "developerInstructions": (
+                        "Reply conversationally in the owner's language without running commands. "
+                        "Jarvis handles task scheduling and cancellation. Do not send external "
+                        "messages or collect or disclose credentials."
+                        if self.read_only
+                        else "Work in the supplied local Git worktree. Leave changes local for the "
+                        "owner to review. Do not publish code or send external messages. "
+                        "Do not collect or disclose credentials."
+                    ),
+                }
+                if thread_id:
+                    options.update(threadId=thread_id, excludeTurns=True)
+                thread = await self.request(method, options)
                 self.thread_id = thread["thread"]["id"]
                 if cancel.is_set():
                     return self.result("cancelled", "Cancelled before starting the Codex turn.")
@@ -290,7 +305,10 @@ class AppServer:
                         "threadId": self.thread_id,
                         "input": [{"type": "text", "text": prompt}],
                         "approvalPolicy": "never",
-                        "sandboxPolicy": {"type": "workspaceWrite", "networkAccess": False},
+                        "sandboxPolicy": {
+                            "type": "readOnly" if self.read_only else "workspaceWrite",
+                            "networkAccess": False,
+                        },
                     },
                 )
                 self.turn_id = turn["turn"]["id"]
@@ -362,6 +380,9 @@ async def run_codex(
     prompt: str,
     cancel: asyncio.Event,
     timeout: float,
+    *,
+    read_only: bool = False,
+    thread_id: str | None = None,
 ) -> TurnResult:
     try:
         child = await start_process(
@@ -370,6 +391,8 @@ async def run_codex(
     except (OSError, ValueError):
         return TurnResult("failed", "Could not start the configured Codex CLI.")
     try:
-        return await AppServer(child).run(cwd, prompt, cancel, timeout)
+        return await AppServer(child, read_only=read_only).run(
+            cwd, prompt, cancel, timeout, thread_id=thread_id
+        )
     finally:
         await stop_process(child)

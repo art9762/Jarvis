@@ -22,6 +22,11 @@ from .core import (
     TaskStatus,
     WorkerSpec,
 )
+from .dialogue import DialogueService
+from .dialogue_api import dialogue_router
+from .dialogue_codex import CodexDialogue
+from .dialogue_models import Speech
+from .dialogue_store import SQLiteDialogueStore
 from .storage import SQLiteStore
 from .telegram import TelegramNotifier
 
@@ -75,24 +80,69 @@ def create_app(config: Config) -> FastAPI:
         heartbeat_ttl=config.heartbeat_ttl,
         enqueue_notifications=config.telegram is not None,
     )
+
+    def projects_for(device_id: str) -> frozenset[str]:
+        device = config.devices.get(device_id)
+        return device.projects if device is not None else frozenset()
+
+    backend = None
+    timeouts = [60.0]
+    if settings := config.dialogue:
+        backend = CodexDialogue(settings.cwd, settings.command, settings.timeout)
+        timeouts.append(settings.timeout + 5)
+    speech: Speech | None = None
+    if options := config.speech:
+        from .speech import LocalSpeech, OpenAISpeech
+
+        speech = LocalSpeech(
+            options.whisper_model,
+            options.piper_model,
+            whisper_command=options.whisper_command,
+            piper_command=options.piper_command,
+            ffmpeg_command=options.ffmpeg_command,
+            language=options.language,
+            timeout=options.timeout,
+        )
+        if cloud := options.cloud:
+            speech = OpenAISpeech(
+                speech,
+                base_url=cloud.base_url,
+                api_key=read_token(cloud.token_env),
+                model=cloud.model,
+                language=options.language,
+                timeout=cloud.timeout,
+            )
+        timeouts.append(options.timeout + (options.cloud.timeout if options.cloud else 0) + 5)
+    dialogue = DialogueService(
+        queue=queue,
+        store=SQLiteDialogueStore(config.database),
+        projects_for=projects_for,
+        speech=speech,
+        backend=backend,
+        timeout_seconds=max(timeouts),
+    )
+
     telegram = config.telegram
     bot_token = read_token(telegram.token_env) if telegram is not None else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        if telegram is None or bot_token is None:
-            yield
-            return
-        async with (
-            httpx.AsyncHTTPTransport(trust_env=False) as transport,
-            asyncio.TaskGroup() as tasks,
-        ):
-            notifier = TelegramNotifier(store, transport, token=bot_token, chat_id=telegram.chat_id)
-            delivery = tasks.create_task(notifier.run())
-            try:
+        async with dialogue.lifespan():
+            if telegram is None or bot_token is None:
                 yield
-            finally:
-                delivery.cancel()
+                return
+            async with (
+                httpx.AsyncHTTPTransport(trust_env=False) as transport,
+                asyncio.TaskGroup() as tasks,
+            ):
+                notifier = TelegramNotifier(
+                    store, transport, token=bot_token, chat_id=telegram.chat_id
+                )
+                delivery = tasks.create_task(notifier.run())
+                try:
+                    yield
+                finally:
+                    delivery.cancel()
 
     app = FastAPI(title="Jarvis", version="0.1.0-alpha.1", lifespan=lifespan)
     bearer = HTTPBearer(auto_error=False)
@@ -111,6 +161,7 @@ def create_app(config: Config) -> FastAPI:
 
     device_identity = authenticate(devices)
     worker_identity = authenticate(workers)
+    app.include_router(dialogue_router(dialogue, device_identity))
 
     @app.exception_handler(NotFound)
     async def not_found(request: Request, exc: NotFound) -> JSONResponse:

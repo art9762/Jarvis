@@ -44,6 +44,36 @@ class WorkerConfig(Settings):
         return self
 
 
+class CodexDialogueConfig(Settings):
+    cwd: Path
+    command: tuple[str, ...] = ("codex",)
+    timeout: float = Field(default=90, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_command(self) -> "CodexDialogueConfig":
+        if not self.command or not self.command[0]:
+            raise ValueError("command must specify a Codex executable")
+        return self
+
+
+class CloudSpeechConfig(Settings):
+    base_url: str
+    token_env: str = Field(min_length=1)
+    model: str = "gpt-4o-mini-transcribe"
+    timeout: float = Field(default=20, gt=0, allow_inf_nan=False)
+
+
+class SpeechConfig(Settings):
+    whisper_model: Path
+    piper_model: Path
+    whisper_command: tuple[str, ...] = ("whisper-cli",)
+    piper_command: tuple[str, ...] = ("piper",)
+    ffmpeg_command: tuple[str, ...] = ("ffmpeg",)
+    language: str = "ru"
+    timeout: float = Field(default=90, gt=0, allow_inf_nan=False)
+    cloud: CloudSpeechConfig | None = None
+
+
 class TelegramConfig(Settings):
     token_env: str = Field(min_length=1)
     chat_id: int = Field(strict=True, ge=1, le=0xFF_FFFF_FFFF)
@@ -54,6 +84,8 @@ class Config(Settings):
     devices: dict[str, DeviceConfig]
     workers: dict[str, WorkerConfig]
     heartbeat_ttl: float = Field(default=10, gt=0, allow_inf_nan=False)
+    dialogue: CodexDialogueConfig | None = None
+    speech: SpeechConfig | None = None
     telegram: TelegramConfig | None = None
 
     @classmethod
@@ -66,6 +98,11 @@ class Config(Settings):
             return (path.parent / location.expanduser()).absolute()
 
         config.database = absolute(config.database)
+        if config.dialogue is not None:
+            config.dialogue.cwd = absolute(config.dialogue.cwd)
+        if config.speech is not None:
+            config.speech.whisper_model = absolute(config.speech.whisper_model)
+            config.speech.piper_model = absolute(config.speech.piper_model)
         for worker in config.workers.values():
             worker.worktrees = absolute(worker.worktrees)
             worker.journal = absolute(worker.journal)
