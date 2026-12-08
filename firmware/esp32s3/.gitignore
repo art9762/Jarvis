@@ -1,0 +1,9 @@
+/build*/
+/managed_components/
+/private/
+/sdkconfig
+/sdkconfig.old
+/dependencies.lock
+
+/sdkconfig.local
+/sdkconfig.local.old
