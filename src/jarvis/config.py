@@ -3,6 +3,7 @@ import re
 import stat
 import tomllib
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -28,6 +29,14 @@ class ProjectConfig(Settings):
         return self
 
 
+class ProviderConfig(Settings):
+    dialect: str = Field(min_length=1)
+    base_url: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    token_env: str = Field(min_length=1)
+    timeout: float = Field(default=90, gt=0, allow_inf_nan=False)
+
+
 class WorkerConfig(Settings):
     token_env: str = Field(min_length=1)
     rating: int = 0
@@ -35,12 +44,16 @@ class WorkerConfig(Settings):
     worktrees: Path
     journal: Path
     codex_command: tuple[str, ...] = ("codex",)
+    engine: Literal["codex", "provider"] = "codex"
+    provider: ProviderConfig | None = None
     timeout_seconds: float = Field(default=1800, gt=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def validate_command(self) -> "WorkerConfig":
         if not self.codex_command or not self.codex_command[0]:
             raise ValueError("codex_command must specify an executable")
+        if self.engine == "provider" and self.provider is None:
+            raise ValueError("The provider engine requires provider settings")
         return self
 
 
