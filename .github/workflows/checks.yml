@@ -24,4 +24,18 @@ jobs:
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
       - run: uv run --locked pytest -q
+      - name: Validate systemd unit
+        if: runner.os == 'Linux'
+        run: |
+          uv run --locked jarvis-service render systemd --user runner \
+            --jarvis-bin "$PWD/.venv/bin/jarvis" --config "$PWD/jarvis.example.toml" \
+            > "$RUNNER_TEMP/jarvis.service"
+          systemd-analyze verify "$RUNNER_TEMP/jarvis.service"
+      - name: Validate launchd plist
+        if: runner.os == 'macOS'
+        run: |
+          uv run --locked jarvis-service render launchd --worker-id mac \
+            --jarvis-bin "$PWD/.venv/bin/jarvis" --config "$PWD/jarvis.example.toml" \
+            > "$RUNNER_TEMP/local.jarvis.worker.plist"
+          plutil -lint "$RUNNER_TEMP/local.jarvis.worker.plist"
       - run: git diff --check HEAD^1 HEAD
