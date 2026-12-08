@@ -1,11 +1,22 @@
 import os
 import sqlite3
+import tempfile
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
-from .core import ACTIVE_ATTEMPT_STATUSES, AttemptState, Report, Task, TaskStatus
+from .core import (
+    ACTIVE_ATTEMPT_STATUSES,
+    AttemptState,
+    NotificationKind,
+    Report,
+    Task,
+    TaskNotification,
+    TaskStatus,
+)
 
 _ACTIVE_STATUS_SQL = ", ".join(f"'{status.value}'" for status in ACTIVE_ATTEMPT_STATUSES)
 _MIGRATIONS = (
@@ -42,7 +53,58 @@ _MIGRATIONS = (
         )
         """,
     ),
+    (
+        """
+        CREATE TABLE task_notifications (
+            id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL REFERENCES tasks(id),
+            kind TEXT NOT NULL,
+            due_at TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            lease_id TEXT,
+            lease_until TEXT,
+            delivered_at TEXT,
+            last_error TEXT
+        )
+        """,
+        """
+        CREATE INDEX task_notifications_due ON task_notifications (due_at, id)
+        WHERE delivered_at IS NULL
+        """,
+        """
+        CREATE TABLE notification_delivery_pause (
+            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+            until_at TEXT NOT NULL
+        )
+        """,
+    ),
 )
+
+
+@dataclass(frozen=True)
+class NotificationClaim:
+    event: TaskNotification
+    lease_id: str
+    attempts: int
+
+
+def _backup_before_migration(path: Path, target_version: int) -> None:
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=f"{path.name}.pre-v{target_version}.", suffix=".partial", dir=path.parent
+    )
+    os.close(descriptor)
+    backup = Path(temporary)
+    try:
+        # The migration's separate BEGIN IMMEDIATE connection excludes concurrent writers.
+        # A read-only connection can copy the committed snapshot without waiting on itself.
+        with (
+            closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as source,
+            closing(sqlite3.connect(backup)) as destination,
+        ):
+            source.backup(destination)
+        backup.rename(backup.with_suffix(".sqlite3"))
+    finally:
+        backup.unlink(missing_ok=True)
 
 
 class SQLiteStore:
@@ -60,6 +122,8 @@ class SQLiteStore:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version > len(_MIGRATIONS):
                 raise RuntimeError(f"Unsupported Jarvis database schema version: {version}.")
+            if 0 < version < len(_MIGRATIONS):
+                _backup_before_migration(path, len(_MIGRATIONS))
             for number, migration in enumerate(_MIGRATIONS[version:], start=version + 1):
                 for statement in migration:
                     connection.execute(statement)
@@ -68,6 +132,7 @@ class SQLiteStore:
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
     @contextmanager
@@ -210,3 +275,75 @@ class SQLiteTransaction:
             """,
             (task.status.value, claim_id, task.updated_at.isoformat(), task.id),
         )
+
+    def enqueue_notification(self, event: TaskNotification, at: datetime) -> None:
+        self.connection.execute(
+            """
+            INSERT INTO task_notifications (id, task_id, kind, due_at)
+            VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
+            """,
+            (event.id, event.task_id, event.kind.value, at.isoformat()),
+        )
+
+    def claim_notification(self, at: datetime, lease_for: timedelta) -> NotificationClaim | None:
+        now = at.isoformat()
+        row = self.connection.execute(
+            """
+            SELECT id, task_id, kind, attempts FROM task_notifications
+            WHERE delivered_at IS NULL AND due_at <= ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM notification_delivery_pause WHERE until_at > ?
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM task_notifications WHERE delivered_at IS NULL AND lease_until > ?
+              )
+            ORDER BY due_at, id LIMIT 1
+            """,
+            (now, now, now),
+        ).fetchone()
+        if row is None:
+            return None
+        lease_id = str(uuid4())
+        self.connection.execute(
+            """
+            UPDATE task_notifications
+            SET lease_id = ?, lease_until = ?, attempts = attempts + 1
+            WHERE id = ?
+            """,
+            (lease_id, (at + lease_for).isoformat(), row["id"]),
+        )
+        event = TaskNotification(row["id"], row["task_id"], NotificationKind(row["kind"]))
+        return NotificationClaim(event, lease_id, row["attempts"] + 1)
+
+    def finish_notification(
+        self,
+        claim: NotificationClaim,
+        *,
+        delivered_at: datetime | None = None,
+        retry_at: datetime | None = None,
+        last_error: str | None = None,
+        pause_until: datetime | None = None,
+    ) -> None:
+        cursor = self.connection.execute(
+            """
+            UPDATE task_notifications
+            SET lease_id = NULL, lease_until = NULL, delivered_at = ?, last_error = ?,
+                due_at = COALESCE(?, due_at)
+            WHERE id = ? AND lease_id = ?
+            """,
+            (
+                delivered_at.isoformat() if delivered_at else None,
+                last_error,
+                retry_at.isoformat() if retry_at else None,
+                claim.event.id,
+                claim.lease_id,
+            ),
+        )
+        if cursor.rowcount and pause_until is not None:
+            self.connection.execute(
+                """
+                INSERT INTO notification_delivery_pause (singleton, until_at) VALUES (1, ?)
+                ON CONFLICT(singleton) DO UPDATE SET until_at = MAX(until_at, excluded.until_at)
+                """,
+                (pause_until.isoformat(),),
+            )

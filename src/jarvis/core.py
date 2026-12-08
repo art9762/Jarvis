@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Protocol
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
 
@@ -30,6 +30,21 @@ ACTIVE_ATTEMPT_STATUSES = (
     TaskStatus.RUNNING,
     TaskStatus.CANCEL_REQUESTED,
 )
+
+
+class NotificationKind(StrEnum):
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
+    DECISION_REQUIRED = "decision_required"
+
+
+@dataclass(frozen=True)
+class TaskNotification:
+    id: str
+    task_id: str
+    kind: NotificationKind
 
 
 class CheckResult(BaseModel):
@@ -102,6 +117,7 @@ class TaskTransaction(Protocol):
     def current_attempt(self, worker_id: str) -> AttemptState | None: ...
     def get_attempt(self, attempt_id: str) -> AttemptState | None: ...
     def record_start(self, task: Task, claim_id: str) -> None: ...
+    def enqueue_notification(self, event: TaskNotification, at: datetime) -> None: ...
 
 
 class TaskStore(Protocol):
@@ -140,11 +156,17 @@ def _require_attempt(
 
 class Queue:
     def __init__(
-        self, store: TaskStore, workers: dict[str, WorkerSpec], *, heartbeat_ttl: float = 10.0
+        self,
+        store: TaskStore,
+        workers: dict[str, WorkerSpec],
+        *,
+        heartbeat_ttl: float = 10.0,
+        enqueue_notifications: bool = False,
     ) -> None:
         self.store = store
         self.workers = workers.copy()
         self.heartbeat_ttl = timedelta(seconds=heartbeat_ttl)
+        self.enqueue_notifications = enqueue_notifications
 
     def create_task(
         self, device_id: str, project_id: str, prompt: str, idempotency_key: str | None
@@ -188,7 +210,33 @@ class Queue:
             )
             task.updated_at = datetime.now(UTC)
             transaction.update_task(task)
+            if task.status == TaskStatus.CANCELLED:
+                self._notify_terminal(transaction, task)
             return task
+
+    def request_decision(self, task_id: str, decision_id: str) -> None:
+        """Record a decision request from a trusted caller, using its stable UUID."""
+        if not self.enqueue_notifications:
+            return
+        decision = UUID(decision_id)
+        with self.store.transaction() as transaction:
+            if transaction.get_task(task_id) is None:
+                raise NotFound("Task not found.")
+            event = TaskNotification(
+                id=f"task:{task_id}:decision:{decision}",
+                task_id=task_id,
+                kind=NotificationKind.DECISION_REQUIRED,
+            )
+            transaction.enqueue_notification(event, datetime.now(UTC))
+
+    def _notify_terminal(self, transaction: TaskTransaction, task: Task) -> None:
+        if self.enqueue_notifications:
+            event = TaskNotification(
+                id=f"task:{task.id}:terminal",
+                task_id=task.id,
+                kind=NotificationKind(task.status),
+            )
+            transaction.enqueue_notification(event, task.updated_at)
 
     def poll_worker(self, worker_id: str) -> Assignment | None:
         if worker_id not in self.workers:
@@ -262,4 +310,5 @@ class Queue:
             task.report = report
             task.updated_at = datetime.now(UTC)
             transaction.update_task(task, claim_id=claim_id)
+            self._notify_terminal(transaction, task)
             return task
