@@ -32,6 +32,9 @@ jobs:
             --jarvis-bin "$PWD/.venv/bin/jarvis" --config "$PWD/jarvis.example.toml" \
             > "$RUNNER_TEMP/jarvis.service"
           systemd-analyze verify "$RUNNER_TEMP/jarvis.service"
+      - name: Run coordinator under native systemd
+        if: runner.os == 'Linux'
+        run: uv run --locked --all-extras python scripts/verify_systemd.py
       - name: Validate launchd plist
         if: runner.os == 'macOS'
         run: |
