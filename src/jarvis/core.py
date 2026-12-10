@@ -156,6 +156,15 @@ def _require_attempt(
     return attempt
 
 
+def _removed_worker_outcome(started: bool) -> tuple[TaskStatus, Report]:
+    # These reports also identify coordinator-closed attempts in existing databases.
+    if started:
+        return TaskStatus.INTERRUPTED, Report(
+            summary="The worker was removed before confirming a result."
+        )
+    return TaskStatus.CANCELLED, Report(summary="The worker was removed before starting the task.")
+
+
 class Queue:
     def __init__(
         self,
@@ -211,14 +220,7 @@ class Queue:
                 attempt = transaction.get_attempt(task.attempt_id)
 
             if attempt is not None:
-                if attempt.started:
-                    task.status = TaskStatus.INTERRUPTED
-                    task.report = Report(
-                        summary="The worker was removed before confirming a result."
-                    )
-                else:
-                    task.status = TaskStatus.CANCELLED
-                    task.report = Report(summary="The worker was removed before starting the task.")
+                task.status, task.report = _removed_worker_outcome(attempt.started)
             elif task.status == TaskStatus.QUEUED:
                 task.status = TaskStatus.CANCELLED
             elif task.status == TaskStatus.CANCEL_REQUESTED:
@@ -319,9 +321,10 @@ class Queue:
             attempt = _require_attempt(transaction, worker_id, attempt_id, claim_id)
             task = attempt.task
             if task.status in TERMINAL_STATUSES:
-                if task.status != status or task.report != report:
-                    raise Conflict("Attempt already finished with a different result.")
-                return task
+                stored = (task.status, task.report)
+                if stored == (status, report) or stored == _removed_worker_outcome(attempt.started):
+                    return task
+                raise Conflict("Attempt already finished with a different result.")
             if not attempt.started and status in (TaskStatus.SUCCEEDED, TaskStatus.FAILED):
                 raise Conflict("Attempt has not started.")
             task.status = status

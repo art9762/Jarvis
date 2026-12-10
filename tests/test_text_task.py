@@ -1,6 +1,8 @@
 import asyncio
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
@@ -8,7 +10,7 @@ import httpx
 import pytest
 
 from jarvis.api import create_app
-from jarvis.config import Config, DeviceConfig, ProjectConfig, WorkerConfig
+from jarvis.config import Config, DeviceConfig, ProjectConfig, TelegramConfig, WorkerConfig
 from jarvis.worker import Worker
 
 OWNER = "secret-for-fixture-device-owner"
@@ -274,6 +276,9 @@ def test_one_worker_claim_can_start_and_finish_an_attempt(setup):
             repeat_finish = await mac.post(f"{attempt_route}/finish", json=winner | outcome)
             assert repeat_finish.status_code == 200, repeat_finish.text
             assert repeat_finish.json() == finished.json()
+            different = outcome | {"report": {"summary": "A different result."}}
+            rejected = await mac.post(f"{attempt_route}/finish", json=winner | different)
+            assert rejected.status_code == 409
 
     asyncio.run(scenario())
 
@@ -465,5 +470,76 @@ def test_cancel_after_assigned_worker_is_removed(setup, started, already_request
             assert state["attempt_id"] == attempt
             assert state["report"]["summary"]
             assert (await owner.post(f"{TASKS}/{task['id']}/cancel")).json() == state
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("started", "outcome", "expected", "summary"),
+    [
+        (False, "cancelled", "cancelled", "The worker was removed before starting the task."),
+        (True, "succeeded", "interrupted", "The worker was removed before confirming a result."),
+    ],
+)
+def test_worker_rejoins_after_removed_attempt_was_closed(
+    setup, monkeypatch, started, outcome, expected, summary
+):
+    monkeypatch.setenv("JARVIS_TEST_TELEGRAM", "fixture-telegram-token")
+    setup.telegram = TelegramConfig(token_env="JARVIS_TEST_TELEGRAM", chat_id=12345)
+
+    async def scenario():
+        config = setup.workers["mac"]
+        original = create_app(setup)
+        async with (
+            client(original, OWNER) as owner,
+            client(original, MAC, OfflineOnFinish(original)) as disconnected,
+        ):
+            task = await submit(owner, "write-marker")
+            assignment = await poll(disconnected)
+            if not started:
+                assert (await cancel_task(owner, task["id"]))["status"] == "cancel_requested"
+            with pytest.raises(httpx.ConnectError, match="fixture dropped finish"):
+                await end_task(owner, task["id"], Worker(config, disconnected))
+
+        removed = create_app(
+            setup.model_copy(update={"workers": {"spare": setup.workers["spare"]}})
+        )
+        async with client(removed, OWNER) as owner:
+            closed = await cancel_task(owner, task["id"])
+            assert closed["status"] == expected
+            assert closed["report"]["summary"] == summary
+            assert closed["attempt_id"] == assignment["attempt_id"]
+
+        restored = create_app(setup)
+        async with client(restored, OWNER) as owner, client(restored, MAC) as mac:
+            worker = Worker(config, mac)
+            assert worker.outcome is not None and worker.outcome[0] == outcome
+            if started:
+                wrong_claim = await mac.post(
+                    f"/worker/v1/attempts/{closed['attempt_id']}/finish",
+                    json=PROTOCOL
+                    | {
+                        "claim_id": str(uuid4()),
+                        "status": outcome,
+                        "report": {"summary": "Wrong claim."},
+                    },
+                )
+                assert wrong_claim.status_code == 409
+
+            followup = await submit(owner, "write-marker")
+            result = await end_task(owner, followup["id"], worker)
+            assert result["status"] == "succeeded"
+            assert Worker(config, mac).outcome is None
+            assert (await get_task(owner, task["id"])) == closed
+            original_starts = config.worktrees / closed["attempt_id"] / "starts.txt"
+            assert original_starts.exists() == started
+            if started:
+                assert original_starts.read_text() == "turn started\n"
+
+        with closing(sqlite3.connect(setup.database)) as db:
+            events = db.execute(
+                "SELECT kind FROM task_notifications WHERE task_id = ?", (task["id"],)
+            ).fetchall()
+        assert events == [(expected,)]
 
     asyncio.run(scenario())
