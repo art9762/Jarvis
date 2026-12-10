@@ -83,6 +83,14 @@ journal = "worker.sqlite"
             "worker.sqlite",
         )
     )
+    with pytest.raises(ValueError, match="--database must match"):
+        restore(snapshot, settings, output / "renamed.sqlite", worker)
+    assert not list(output.iterdir())
+
+    with pytest.raises(ValueError, match="--worker-journal must match"):
+        restore(snapshot, settings, database, output / "renamed-worker.sqlite")
+    assert not list(output.iterdir())
+
     restore(snapshot, settings, database, worker)
     recovered_config = Config.load(settings)
     assert recovered_config.database == database

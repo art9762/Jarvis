@@ -76,6 +76,17 @@ def restore(
         paths.append(worker_journal)
     if len({path.resolve() for path in paths}) != len(paths):
         raise ValueError("Use separate paths for settings and databases")
+    config = Config.load(source / FILES[0], base_dir=config_path.resolve().parent)
+    if config.database.resolve() != database.resolve():
+        raise ValueError(f"--database must match the restored configuration: {config.database}")
+    if worker_journal is not None:
+        worker = config.workers.get(manifest["worker_id"])
+        if worker is None:
+            raise ValueError("The snapshot settings do not define the backed-up worker")
+        if worker.journal.resolve() != worker_journal.resolve():
+            raise ValueError(
+                f"--worker-journal must match the restored configuration: {worker.journal}"
+            )
     completed = []
     try:
         private_copy(source / FILES[0], config_path)

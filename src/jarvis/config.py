@@ -113,13 +113,14 @@ class Config(Settings):
     meetings: MeetingConfig = Field(default_factory=MeetingConfig)
 
     @classmethod
-    def load(cls, path: Path) -> "Config":
+    def load(cls, path: Path, *, base_dir: Path | None = None) -> "Config":
         path = path.expanduser().resolve()
         with path.open("rb") as stream:
             config = cls.model_validate(tomllib.load(stream))
+        directory = path.parent if base_dir is None else base_dir
 
         def absolute(location: Path) -> Path:
-            return (path.parent / location.expanduser()).absolute()
+            return (directory / location.expanduser()).absolute()
 
         config.database = absolute(config.database)
         if config.meetings.speaker_model is not None:
