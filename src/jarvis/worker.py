@@ -136,27 +136,25 @@ class Worker:
         elif assignment.attempt_id != self.attempt_id:
             raise RuntimeError("Coordinator changed the recorded attempt")
 
-        if self.outcome is None and not assignment.cancel_requested:
+        project = self.config.projects.get(assignment.project_id)
+        if project is not None and not assignment.cancel_requested:
             response = await self._post(
                 f"attempts/{assignment.attempt_id}/start", claim_id=self.claim_id
             )
             assignment = Assignment.model_validate_json(response.content)
 
-        if self.outcome is None:
-            if assignment.cancel_requested:
-                self._record_result(
-                    TaskStatus.CANCELLED, Report(summary="Cancelled before launch.")
-                )
-            else:
-                self.cancel = asyncio.Event()
-                self.active = asyncio.create_task(
-                    run_assignment(
-                        assignment,
-                        self.config.projects[assignment.project_id],
-                        self.config,
-                        self.cancel,
-                    )
-                )
+        if assignment.cancel_requested and not assignment.project_unavailable:
+            self._record_result(TaskStatus.CANCELLED, Report(summary="Cancelled before launch."))
+        elif assignment.project_unavailable or project is None:
+            self._record_result(
+                TaskStatus.INTERRUPTED,
+                Report(summary="The project is no longer configured for this worker."),
+            )
+        else:
+            self.cancel = asyncio.Event()
+            self.active = asyncio.create_task(
+                run_assignment(assignment, project, self.config, self.cancel)
+            )
         await self._publish_result()
 
     async def close(self) -> None:

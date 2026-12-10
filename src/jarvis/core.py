@@ -72,6 +72,7 @@ class Assignment(BaseModel):
     prompt: str
     cancel_requested: bool
     started: bool
+    project_unavailable: bool = False
 
 
 class Task(BaseModel):
@@ -126,15 +127,19 @@ class TaskStore(Protocol):
     def transaction(self, *, write: bool = True) -> AbstractContextManager[TaskTransaction]: ...
 
 
-def _assignment(task: Task, started: bool) -> Assignment:
+def _assignment(task: Task, started: bool, projects: frozenset[str]) -> Assignment:
     assert task.attempt_id is not None
+    cancel_requested = task.status == TaskStatus.CANCEL_REQUESTED
+    project_removed = not started and task.project_id not in projects
+    # Protocol v1 workers also honor cancel_requested when they lack the reason field.
     return Assignment(
         attempt_id=task.attempt_id,
         task_id=task.id,
         project_id=task.project_id,
-        prompt=task.prompt,
-        cancel_requested=task.status == TaskStatus.CANCEL_REQUESTED,
+        prompt="" if project_removed else task.prompt,
+        cancel_requested=cancel_requested or project_removed,
         started=started,
+        project_unavailable=project_removed and not cancel_requested,
     )
 
 
@@ -259,14 +264,15 @@ class Queue:
             transaction.enqueue_notification(event, task.updated_at)
 
     def poll_worker(self, worker_id: str) -> Assignment | None:
-        if worker_id not in self.workers:
+        worker = self.workers.get(worker_id)
+        if worker is None:
             raise NotFound("Worker not found.")
         with self.store.transaction() as transaction:
             now = datetime.now(UTC)
             transaction.record_heartbeat(worker_id, now)
             current = transaction.current_attempt(worker_id)
             if current is not None:
-                return _assignment(current.task, current.started)
+                return _assignment(current.task, current.started, worker.projects)
 
             available = sorted(
                 (
@@ -294,7 +300,7 @@ class Queue:
                 transaction.update_task(task)
                 available.remove(candidate_id)
                 if candidate_id == worker_id:
-                    return _assignment(task, False)
+                    return _assignment(task, False, worker.projects)
                 if not available:
                     break
             return None
@@ -305,12 +311,13 @@ class Queue:
             task = attempt.task
             if task.status in TERMINAL_STATUSES:
                 raise Conflict("Attempt already finished.")
-            if task.status == TaskStatus.ASSIGNED:
+            assignment = _assignment(task, attempt.started, self.workers[worker_id].projects)
+            if task.status == TaskStatus.ASSIGNED and not assignment.cancel_requested:
                 task.status = TaskStatus.RUNNING
                 task.updated_at = datetime.now(UTC)
                 transaction.record_start(task, claim_id)
-                return _assignment(task, True)
-            return _assignment(task, attempt.started)
+                assignment.started = True
+            return assignment
 
     def finish_attempt(
         self, worker_id: str, attempt_id: str, claim_id: str, status: TaskStatus, report: Report

@@ -351,6 +351,68 @@ def test_cancel_assigned_task_before_codex_starts(setup):
 
 
 @pytest.mark.parametrize(
+    ("coordinator_changed", "worker_changed", "cancel_requested"),
+    [(True, True, False), (False, True, False), (True, False, False), (True, True, True)],
+)
+def test_assigned_project_removed_before_launch(
+    setup, coordinator_changed, worker_changed, cancel_requested
+):
+    async def scenario():
+        original = create_app(setup)
+        config = setup.workers["mac"]
+        without_project = config.model_copy(update={"projects": {}})
+        async with client(original, OWNER) as owner, client(original, MAC) as mac:
+            task = await submit(owner, "write-marker")
+            assignment = await poll(mac)
+            assert assignment["task_id"] == task["id"]
+            if cancel_requested:
+                await cancel_task(owner, task["id"])
+
+        coordinator = original
+        if coordinator_changed:
+            coordinator = create_app(
+                setup.model_copy(update={"workers": setup.workers | {"mac": without_project}})
+            )
+        worker_config = without_project if worker_changed else config
+        async with client(coordinator, OWNER) as owner, client(coordinator, MAC) as mac:
+            attempt_id = assignment["attempt_id"]
+            if coordinator_changed:
+                reply = await mac.post(
+                    f"/worker/v1/attempts/{attempt_id}/start",
+                    json=PROTOCOL | {"claim_id": str(uuid4())},
+                )
+                assert reply.status_code == 200, reply.text
+                denied = reply.json()
+                assert denied["cancel_requested"]
+                assert not denied["started"]
+                assert denied["project_unavailable"] == (not cancel_requested)
+                assert denied["prompt"] == ""
+                assert await poll(mac) == denied
+
+            worker = Worker(worker_config, mac)
+            await worker.step()
+            closed = await get_task(owner, task["id"])
+            assert closed["attempt_id"] == attempt_id
+            assert worker.attempt_id is None
+            assert not (config.worktrees / attempt_id).exists()
+            assert (
+                git(config.projects["demo"].path, "branch", "--list", f"codex/jarvis-{attempt_id}")
+                == ""
+            )
+            if cancel_requested:
+                assert closed["status"] == "cancelled"
+                assert closed["report"]["summary"] == "Cancelled before launch."
+            else:
+                assert closed["status"] == "interrupted"
+                assert (
+                    closed["report"]["summary"]
+                    == "The project is no longer configured for this worker."
+                )
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
     ("prompt", "expected_status"),
     [
         ("hold-for-cancel", "cancelled"),
