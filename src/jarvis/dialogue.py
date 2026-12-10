@@ -8,6 +8,7 @@ from .core import TERMINAL_STATUSES, NotFound, Queue, Task, TaskStatus
 from .dialogue_models import (
     DialogueBackend,
     DialogueStore,
+    InputType,
     PendingTask,
     SessionState,
     SessionView,
@@ -199,8 +200,12 @@ class DialogueService:
         if not command:
             return TurnReply("Слушаю.", session.thread_id, pending)
 
-        status = _STATUS.fullmatch(command)
-        if status or command in {"задачи", "какие задачи"}:
+        status_command = command
+        if claim.turn.input_type == InputType.AUDIO:
+            status_command = " ".join(command.replace(",", " ").split())
+            status_command = re.sub(r"\bза дач\b", "задач", status_command)
+        status = _STATUS.fullmatch(status_command)
+        if status or status_command in {"задачи", "какие задачи"}:
             query = status["id"] if status else None
             response, linked_id = await asyncio.to_thread(self._task_status, projects, query)
             return TurnReply(response, session.thread_id, pending, linked_id)

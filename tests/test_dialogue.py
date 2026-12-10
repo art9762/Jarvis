@@ -282,6 +282,53 @@ def test_offline_status_and_cancel_require_target_when_ambiguous(setup):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("transcript", ["Джарвис, статус, задач.", "Статус за дач."])
+def test_spoken_status_tolerates_observed_transcription_variants(setup, transcript):
+    backend = FakeBackend()
+    service = wire_dialogue(setup, speech=FakeSpeech(transcript), backend=backend)
+    _, queue, _ = setup
+    task = queue.create_task("owner", "demo", "Check the build", "voice-build")
+
+    async def scenario():
+        local = service.create_session("owner", "demo")
+        turn = service.submit_turn("owner", local.id, SAMPLE, None)
+        assert await service.process_next()
+        result = service.get_turn("owner", turn.id)
+        assert result.text == transcript
+        assert result.task_id == task.id
+        assert result.reply and "в очереди" in result.reply
+        assert backend.received == []
+        assert queue.list_tasks(PROJECTS) == [task]
+
+    asyncio.run(scenario())
+
+
+def test_status_transcription_corrections_leave_task_commands_exact(setup):
+    speech = FakeSpeech()
+    backend = FakeBackend()
+    service = wire_dialogue(setup, speech=speech, backend=backend)
+    _, queue, _ = setup
+    task = queue.create_task("owner", "demo", "Keep this task", "voice-build")
+
+    async def scenario():
+        local = service.create_session("owner", "demo")
+        service.submit_turn("owner", local.id, "Собери проект", None)
+        assert await service.process_next()
+
+        for transcript in ("Да,", "Отмени, задачу."):
+            speech.transcript = transcript
+            turn = service.submit_turn("owner", local.id, SAMPLE, None)
+            assert await service.process_next()
+            result = service.get_turn("owner", turn.id)
+            assert result.text == transcript
+            assert result.task_id is None
+
+        assert [text for text, _ in backend.received] == ["Да,", "Отмени, задачу."]
+        assert queue.list_tasks(PROJECTS) == [task]
+
+    asyncio.run(scenario())
+
+
 def test_retry_never_cancels_a_new_task(setup):
     service = wire_dialogue(setup)
     _, queue, config = setup
