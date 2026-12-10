@@ -32,6 +32,7 @@ uv run --locked python -m jarvis.client session-create --project demo
 ```
 
 Скопируйте `id` из ответа в `SESSION_ID` и отправьте текст или запись. Код завершения команды с `--wait` учитывает итог хода.
+При обрыве связи во время опроса `jarvis-voice` и клиент с `--wait` или `--audio-out` продолжают ждать ответ по ID принятой реплики до истечения времени ожидания.
 
 ```sh
 uv run --locked python -m jarvis.client turn-text "$SESSION_ID" "Какие задачи сейчас выполняются?" --wait

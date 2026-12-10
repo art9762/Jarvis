@@ -55,7 +55,10 @@ def test_https_reference_client_covers_task_and_turn_routes():
                 assert request.headers["idempotency-key"] == "text"
             return httpx.Response(202, json={"id": turn_id, "status": "queued"})
         if path == f"/api/v1/turns/{turn_id}":
-            status = "processing" if seen.count((method, path)) == 1 else "completed"
+            poll = seen.count((method, path))
+            if poll == 1:
+                raise httpx.ReadError("Connection dropped during polling", request=request)
+            status = "processing" if poll == 2 else "completed"
             return httpx.Response(200, json={"id": turn_id, "status": status})
         if path == f"/api/v1/turns/{turn_id}/audio":
             return httpx.Response(200, headers={"content-type": "audio/wav"}, content=WAV)
@@ -76,7 +79,8 @@ def test_https_reference_client_covers_task_and_turn_routes():
             assert (await client.send_wav(session_id, WAV, "audio"))["id"] == turn_id
             assert (await client.wait_turn(turn_id))["status"] == "completed"
             assert await client.get_audio(turn_id) == WAV
-        assert len(seen) == 10
+        assert seen.count(("GET", f"/api/v1/turns/{turn_id}")) == 3
+        assert len(seen) == 11
 
     asyncio.run(verify())
 
@@ -96,6 +100,40 @@ def test_client_accepts_local_plaintext_only_and_handles_unauthorized():
         ) as client:
             with pytest.raises(ClientError, match="HTTP 401"):
                 await client.list_tasks()
+
+    asyncio.run(verify())
+
+
+@pytest.mark.parametrize("status", [401, 404])
+def test_wait_turn_surfaces_http_failure_without_polling_again(status):
+    turn_id = str(uuid4())
+    seen = []
+
+    def dispatch(request):
+        seen.append(request.url.path)
+        return httpx.Response(status)
+
+    async def verify():
+        async with JarvisClient(
+            "https://jarvis.test", "test-device-token", transport=httpx.MockTransport(dispatch)
+        ) as client:
+            with pytest.raises(ClientError, match=f"HTTP {status}"):
+                await client.wait_turn(turn_id, timeout=2)
+
+    asyncio.run(verify())
+    assert seen == [f"/api/v1/turns/{turn_id}"]
+
+
+def test_wait_turn_keeps_its_deadline_when_the_coordinator_stays_unreachable():
+    def dispatch(request):
+        raise httpx.ConnectError("Coordinator is unreachable", request=request)
+
+    async def verify():
+        async with JarvisClient(
+            "https://jarvis.test", "test-device-token", transport=httpx.MockTransport(dispatch)
+        ) as client:
+            with pytest.raises(ClientError, match="Turn did not finish before the timeout"):
+                await client.wait_turn(str(uuid4()), timeout=0.05)
 
     asyncio.run(verify())
 

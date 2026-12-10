@@ -4,6 +4,7 @@ import ipaddress
 import json
 import ssl
 import sys
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -212,12 +213,13 @@ class JarvisClient:
         try:
             async with asyncio.timeout(timeout):
                 while True:
-                    turn = await self.get_turn(turn_id)
-                    state = turn.get("status")
-                    if state in TERMINAL_TURN_STATES:
-                        return turn
-                    if state not in {"queued", "processing"}:
-                        raise ClientError("Coordinator returned an unknown turn state")
+                    with suppress(ClientConnectionError):
+                        turn = await self.get_turn(turn_id)
+                        state = turn.get("status")
+                        if state in TERMINAL_TURN_STATES:
+                            return turn
+                        if state not in {"queued", "processing"}:
+                            raise ClientError("Coordinator returned an unknown turn state")
                     await asyncio.sleep(0.25)
         except TimeoutError:
             raise ClientError("Turn did not finish before the timeout") from None
