@@ -24,7 +24,9 @@ if args == ['--version']:
     print('2.1.233 (Claude Code)' if case == 'old' else '2.1.337 (Claude Code)')
     sys.exit(0)
 assert '--safe-mode' in args
-assert args[args.index('--setting-sources') + 1] == 'user'
+setting_sources = args[args.index('--setting-sources') + 1]
+if case != 'user-profile-only':
+    assert setting_sources == ''
 settings = json.loads(args[args.index('--settings') + 1])
 assert 'ANTHROPIC_BASE_URL' not in settings['env']
 assert settings['permissions']['allow'] == [f"Edit(/{Path.cwd()}/**)"]
@@ -35,13 +37,17 @@ def emit(event):
 
 if 'auth' in args:
     assert args[-3:] == ['auth', 'status', '--json']
+    logged_in = case != 'user-profile-only' or 'user' in setting_sources.split(',')
+    auth_method = 'oauth_token' if logged_in else 'none'
+    if case == 'api-key':
+        auth_method = 'api_key'
     emit({
-        'loggedIn': True,
-        'authMethod': 'api_key' if case == 'api-key' else 'oauth_token',
+        'loggedIn': logged_in,
+        'authMethod': auth_method,
         'apiProvider': 'firstParty',
         'email': 'private-account-fixture'
     })
-    sys.exit(0)
+    sys.exit(0 if logged_in else 1)
 
 def option(flag):
     return args[args.index(flag) + 1]
@@ -135,9 +141,10 @@ def test_claude_uses_native_login_scoped_tools_and_private_stdin(fake):
     assert (fake[1] / "marker.txt").read_text() == "jarvis fixture\n"
 
 
-def test_claude_rejects_api_key_mode_before_model_launch(fake):
+@pytest.mark.parametrize("case", ["api-key", "user-profile-only"])
+def test_claude_requires_native_login_before_model_launch(fake, case):
     async def scenario():
-        return await run_claude(command(fake, "api-key"), fake[1], PROMPT, asyncio.Event(), 5)
+        return await run_claude(command(fake, case), fake[1], PROMPT, asyncio.Event(), 5)
 
     result = asyncio.run(scenario())
     assert result.status == "failed"

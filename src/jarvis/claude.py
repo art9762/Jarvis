@@ -10,7 +10,8 @@ from .codex import ChildProcess, TurnOutcome, TurnResult, start_process, stop_pr
 FILE_TOOLS = frozenset({"Read", "Write", "Edit", "Glob", "Grep"})
 SAFE_TOOLS = FILE_TOOLS | {"EndConversation"}
 MIN_CLI_VERSION = (2, 1, 314)
-PROFILE_FLAGS = ("--safe-mode", "--setting-sources", "user")
+# User settings can supply a provider token that auth status reports as OAuth.
+PROFILE_FLAGS = ("--safe-mode", "--setting-sources", "")
 ASSISTANT_ERRORS = {
     "account_on_hold",
     "authentication_failed",
