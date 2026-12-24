@@ -1,43 +1,43 @@
 # <img src="src/jarvis/panel_assets/mark.png" width="32" height="32" alt=""> Jarvis
 
-> «Джарвис, собери проект и напиши мне, когда закончишь».
+> “Jarvis, build the project and message me when it’s done.”
 
-Jarvis ставит задачу в очередь, выбирает свободную машину с нужным проектом и возвращает отчёт с результатами проверок. Изменения остаются в отдельной локальной ветке. Вы решаете, что публиковать.
+Jarvis queues a task, finds an available machine with the right project and reports the results of its checks. Changes stay on a separate local Git branch for you to review and publish.
 
-**[Запустить на Mac](docs/TEXT_TASKS.md#запуск-на-одном-mac)** · [Веб-панель](docs/PANEL.md) · [API](docs/ROADMAP.md#api-управления-v1) · [Что проверено](docs/ACCEPTANCE.md)
+**[Start on a Mac](docs/TEXT_TASKS.md)** · [Web panel](docs/PANEL.md) · [API design](docs/ROADMAP.md) · [Test evidence](docs/ACCEPTANCE.md)
 
-## С чего начать
+## What can I try?
 
-| Сценарий | Что доступно |
+| Version | Available today |
 | --- | --- |
-| [Релиз v0.1.0-alpha.1](https://github.com/art9762/Jarvis/releases/tag/v0.1.0-alpha.1) | На одном Mac можно отправить [текстовую задачу](docs/TEXT_TASKS.md) штатному Codex, запросить отмену и прочитать отчёт. Raspberry Pi для этого не нужен. |
-| [Ветка main](CHANGELOG.md#unreleased) | В разработке `v0.1.0-alpha.2` с [диалогом](docs/DIALOGUE.md), [голосом и WAV](docs/AUDIO.md), перебиванием и [уведомлениями в Telegram](docs/TELEGRAM.md). |
-| [Испытания](docs/ACCEPTANCE.md) | Голос проверяли на Mac с аудиофайлами, Telegram — с имитатором. Микрофон физического Pi и доставка в личный чат ждут проверки. |
+| [v0.1.0-alpha.1](https://github.com/art9762/Jarvis/releases/tag/v0.1.0-alpha.1) | Run the coordinator and worker on one Mac. Submit a [text task](docs/TEXT_TASKS.md) to Codex, request cancellation and inspect the report. No Raspberry Pi required. |
+| [Development branch](CHANGELOG.md#unreleased) | Work toward `v0.1.0-alpha.2` includes [dialogue](docs/DIALOGUE.md), [voice and WAV exchange](docs/AUDIO.md), playback interruption and [Telegram notifications](docs/TELEGRAM.md). |
+| [Hardware and services](docs/ACCEPTANCE.md) | Voice tests used recorded audio on a Mac. Telegram tests used a simulated Bot API. A physical Pi microphone and delivery to a personal chat still need verification. |
 
-## Как устроен голосовой сценарий
+## Voice architecture
 
 ```mermaid
 flowchart LR
-    owner["Владелец"] <-->|"Речь"| pi["Raspberry Pi 4 B<br/>Диалог, API и очередь"]
-    client["ESP, телефон<br/>или скрипт"] <-->|"HTTPS"| pi
-    pi <-->|"Задача и отчёт"| worker["Исполнитель<br/>Git и проверки"]
-    pi -->|"Результат"| telegram["Telegram"]
+    owner["Owner"] <-->|"Speech"| pi["Raspberry Pi 4 B<br/>Dialogue, API and queue"]
+    client["ESP, phone<br/>or script"] <-->|"HTTPS"| pi
+    pi <-->|"Task and report"| worker["Worker<br/>Git and checks"]
+    pi -->|"Result"| telegram["Telegram"]
     classDef coordinator fill:#d0fc60,stroke:#557027,color:#152208,stroke-width:2px
     class pi coordinator
 ```
 
-По плану первой версии Raspberry Pi слушает слово «Джарвис» и распознаёт русскую речь локально. При выборе облачного режима речевой API получает активную реплику. Можно перебить ответ или отдельно попросить отменить фоновую задачу. Через HTTPS внешний клиент сможет отправить запись и получить голосовой ответ.
+The planned Pi setup listens for the wake word “Jarvis” and recognizes Russian speech locally. In cloud mode the speech API receives only the active utterance. Interrupting playback lets you speak again while a task keeps running. To stop the task itself, request cancellation. External clients can exchange recorded speech over HTTPS.
 
-## Руководства для main
+## Guides for main
 
-- **Запуск и обслуживание** — [службы](docs/INSTALL.md), [обновление и восстановление](docs/INSTALL.md#обновление-и-восстановление), [проверка обновления](docs/UPGRADE.md).
-- **Исполнители** — [Claude Code](docs/CLAUDE_CODE.md), [настраиваемые провайдеры](docs/PROVIDERS.md).
-- **Клиенты и режимы** — [MCP](docs/MCP.md), [встречи до трёх человек](docs/MEETING.md), [прошивка ESP32-S3](docs/ESP32.md).
+- **Operations** — [background services, backups and recovery](docs/INSTALL.md) and [upgrade testing](docs/UPGRADE.md).
+- **Workers** — [Claude Code](docs/CLAUDE_CODE.md) and [custom providers](docs/PROVIDERS.md).
+- **Clients and modes** — [MCP](docs/MCP.md), [meetings for up to three people](docs/MEETING.md) and [ESP32-S3 firmware](docs/ESP32.md).
 
-## Разработка
+## Development
 
-Выберите одну задачу из [плана](docs/ROADMAP.md) и создайте отдельную ветку. В PR укажите окружение и пройденные [проверки](docs/TEXT_TASKS.md#проверки-разработки).
+Pick one task from the [roadmap](docs/ROADMAP.md) and use a separate branch. In the pull request, include your environment and the [checks you ran](docs/TEXT_TASKS.md).
 
-[История изменений](CHANGELOG.md) · [Правила версий](docs/VERSIONING.md) · [Инструкции для агентов](AGENTS.md)
+[Changelog](CHANGELOG.md) · [Versioning](docs/VERSIONING.md) · [Agent instructions](AGENTS.md)
 
-Некоммерческий открытый фан-проект, вдохновлённый голосовым помощником Тони Старка. Код распространяется по [лицензии MIT](LICENSE).
+Jarvis is a noncommercial, open-source fan project inspired by Tony Stark’s voice assistant. Released under the [MIT license](LICENSE).
